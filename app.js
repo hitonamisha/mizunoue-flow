@@ -68,11 +68,34 @@ async function boot() {
   const m = location.hash.match(/^#tab(\d+)$/); if (m && +m[1] < TABS.length) S.tab = +m[1];
   S.to = Math.max(0, NDAY - 2);              // 既定は昨日まで
   S.from = Math.max(0, S.to - 6);
-  $('updated').textContent = '最終更新: ' + D.generated.replace('T', ' ').slice(0, 16) + '（毎朝6時・12時・18時ごろ更新）／ データ: ' + md(0) + '〜' + md(NDAY - 1);
+  $('updated').textContent = '最終更新: ' + D.generated.replace('T', ' ').slice(0, 16) + '（毎朝6時、8〜20時は毎時更新）／ データ: ' + md(0) + '〜' + md(NDAY - 1);
+  const msg = sessionStorage.getItem('refreshMsg');
+  if (msg) { sessionStorage.removeItem('refreshMsg'); $('refreshMsg').textContent = msg; }
+  $('refresh').hidden = false;
+  $('refresh').onclick = refreshNow;
   $('from').onchange = e => { S.from = clamp(dayIdx(e.target.value), 0, S.to); render(); };
   $('to').onchange = e => { S.to = clamp(dayIdx(e.target.value), S.from, NDAY - 1); render(); };
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
   render();
+}
+// 「今すぐ更新」：今日の分をその場で集計し直してもらう（1分ほどかかる）。前の集計から15分以内なら集計はしない（GAS側で判定）
+async function refreshNow() {
+  const b = $('refresh'), m = $('refreshMsg');
+  b.disabled = true; b.textContent = '集計中…（1分ほど）'; m.textContent = '';
+  try {
+    const r = await fetch(window.DATA_URL + '?refresh=1', { cache: 'no-store' });
+    if (!r.ok) throw new Error();
+    const o = await r.json(), st = (o.refresh || {}).status;
+    if (o.error || !st || st === 'error') throw new Error();
+    if (st === 'busy') { m.textContent = 'ほかの集計が終わっていません。少ししてからもう一度押してください'; }
+    else if (o.generated !== D.generated) {
+      sessionStorage.setItem('refreshMsg', st === 'done' ? '今日の分を集計し直しました' : '新しいデータを読み込みました');
+      location.reload(); return;
+    } else { m.textContent = '少し前に集計したばかりです。次に集計できるのは ' + o.refresh.next + ' ごろからです'; }
+  } catch (e) {
+    m.textContent = '更新できませんでした。時間をおいてもう一度押してください';
+  }
+  b.disabled = false; b.textContent = '今すぐ更新';
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, isNaN(v) ? a : v));
 
@@ -620,7 +643,7 @@ function tabReport(p) {
   const pr = (C.pred || {})[d];
   if (pr && (pr[0] || pr[1])) html.push('<details class="rep-sec"><summary><b>☀️ この日の朝のひと気予報</b>（ひと気予報Botの投稿）</summary>' +
     (pr[0] ? '<pre class="rep-pre">' + esc(pr[0]) + '</pre>' : '') + (pr[1] ? '<b class="note">開店案内・お店イベント</b><pre class="rep-pre">' + esc(pr[1]) + '</pre>' : '') + '</details>');
-  if (!D.ctx) html.push('<p class="note">天気・イベント・お店の情報は、次の集計（6時・12時・18時）から載ります。</p>');
+  if (!D.ctx) html.push('<p class="note">天気・イベント・お店の情報は、次の集計から載ります。</p>');
 
   p.insertAdjacentHTML('beforeend', '<div class="rep">' + html.join('') + '</div>');
 }
@@ -730,7 +753,7 @@ const FAQ = [
   ]],
   ['データの扱い', [
     ['個人が特定されることはありませんか？', '<p>センサーが受け取るのは、端末が周りに向けて出している識別子だけです。名前や電話番号、どのアプリを使っているかは受け取れません。識別子もそのままの形では保存せず、別の文字列に置き換えて保存しています。さらに、識別子は15分以内に変わり、変わる前と後を結びつける追跡はしていません。このページには、端末を見分ける情報は含まれていません。</p>'],
-    ['データはいつ更新されますか？', '<p>毎朝6時ごろに、前日までの分を集計します。12時ごろと18時ごろには、当日の分を足しています。当日の数字は途中経過です。</p>'],
+    ['データはいつ更新されますか？', '<p>毎朝6時ごろに、前日までの分を集計します。8時から20時までは1時間ごとに、当日の分を足しています。当日の数字は途中経過です。</p><p>すぐに新しい数字を見たいときは、画面の上の「今すぐ更新」を押してください。1分ほどで今日の分を集計し直します。前の集計から15分たっていないときは、集計せずにそのときの数字を出します。</p>'],
     ['この数字を資料や外部の発表に使ってもいいですか？', '<p>このページは関係者向けで、リンクも公開していません。数字や画面を外部の資料に使うときは、事前に組合と中川さんの了承を取ってください。</p>'],
   ]],
 ];
