@@ -11,7 +11,7 @@ const CATS = [
   { k: 'slow', name: 'ゆっくり', desc: '1〜5分', color: '#2563eb' },
   { k: 'stay', name: '滞在', desc: '5〜16分（スマホは15分で識別子が変わるので、5分以上いた人）', color: '#1e3a8a' },
   { k: 'device', name: '機器', desc: '16分以上（識別子を変えない端末・店の機器など。人数に入れない）', color: '#fbbf24' },
-  { k: 'car', name: '車', desc: 'A・B・D棟で1秒以下', color: '#d1d5db' },
+  { k: 'car', name: '車', desc: 'A・B・D棟（中継で送る拠点）で1秒以下', color: '#d1d5db' },
 ];
 const WD = '日月火水木金土';
 const TABS = ['日別トレンド', '日報', '時系列', '滞在の内訳', 'ヒートマップ', '回遊', 'ノード間移動', '機器チェック', '拠点マップ', '地図', 'よくある質問'];
@@ -45,6 +45,7 @@ async function boot() {
     if (D.error) throw new Error(D.error);
     // 数え直す前のデータ（区分名が古い）でも画面が壊れないように読み替える
     for (const t of [D.catDay, D.catHr]) for (const k in t || {}) for (const [o, n] of [['stop', 'slow'], ['long', 'stay'], ['staff', 'device']]) if (t[k][o] && !t[k][n]) t[k][n] = t[k][o];
+    relabel();
   } catch (e) {
     $('updated').textContent = '';
     $('pane').innerHTML = ''; $('pane').appendChild(el('div', 'err')).textContent = e.message;
@@ -96,6 +97,20 @@ async function refreshNow() {
     m.textContent = '更新できませんでした。時間をおいてもう一度押してください';
   }
   b.disabled = false; b.textContent = '今すぐ更新';
+}
+// 画面で見せる名前（BigQuery・GAS の loc_id はそのまま）。D棟は萱町通りに面していて、商店街より通りを行き交う人や車を拾う（2026-11-30）
+const LABEL = { 'D棟': 'D棟（萱町通り）' };
+function relabel() {
+  const m = k => LABEL[k] || k;
+  const keys = o => { if (!o) return o; const r = {}; for (const k in o) r[m(k)] = o[k]; return r; };
+  D.nodes = D.nodes.map(m);
+  for (const f of ['slot30', 'catDay', 'catHr', 'nodeDur', 'locs']) D[f] = keys(D[f]);
+  if (D.ref) D.ref = D.ref.map(m);
+  for (const a in D.areas || {}) D.areas[a] = D.areas[a].map(m);
+  for (const r of D.roamNode || []) r[1] = m(r[1]);
+  for (const r of (D.covisit || []).concat(D.moves || [])) { r[1] = m(r[1]); r[2] = m(r[2]); }
+  for (const ym in D.monthly || {}) D.monthly[ym].node = keys(D.monthly[ym].node);
+  for (const k in LABEL) if (COLORS[k]) COLORS[LABEL[k]] = COLORS[k];
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, isNaN(v) ? a : v));
 
@@ -171,7 +186,7 @@ function renderControls() {
   const ar = $('areas'); ar.innerHTML = '';
   const ca = curArea();
   ar.appendChild(btn('すべて', isMainSel(), () => { S.sel = new Set(MAIN); render(); }));
-  for (const [a, ks] of Object.entries(AREAS)) ar.appendChild(btn(a + '（' + ks.join('・').replace(/棟・/g, '・') + '）', ca === a, () => { S.sel = new Set(ks); render(); }));
+  for (const [a, ks] of Object.entries(AREAS)) ar.appendChild(btn(a + '（' + ks.map(k => k.replace(/（.*）$/, '')).join('・').replace(/棟・(?=[A-Z]棟)/g, '・') + '）', ca === a, () => { S.sel = new Set(ks); render(); }));
   const c = $('chips'); c.innerHTML = '';
   for (const k of NODES) {
     const b = el('button', 'chip' + (S.sel.has(k) ? '' : ' off'), k + (REF.has(k) ? '（参考）' : '')); b.style.background = COLORS[k];
@@ -424,7 +439,7 @@ function tabDailyChart(p) {
 // ---------------------------------------------------------------- 回遊
 function tabRoam(p) {
   head(p, '何時に来た人が回遊するか（到着時間別）', dtButtons());
-  p.appendChild(el('p', 'note', 'その日最初に見えた時間ごとに、2か所以上で見えた人の割合。<b>通り抜け</b>＝どこにも1分以上いなかった人、<b>寄り道回遊</b>＝どこかで1分以上いた人。車・機器は除く。上の「エリア」で商店街（A〜D棟）などを選ぶと、そのエリアの中だけで数え直す（今：<b>' + areaLabel() + '</b>）。'));
+  p.appendChild(el('p', 'note', 'その日最初に見えた時間ごとに、2か所以上で見えた人の割合。<b>通り抜け</b>＝どこにも1分以上いなかった人、<b>寄り道回遊</b>＝どこかで1分以上いた人。車・機器は除く。上の「エリア」で商店街（A・B・C棟）などを選ぶと、そのエリアの中だけで数え直す（今：<b>' + areaLabel() + '</b>）。'));
   const hr = [...Array(24)].map(() => [0, 0, 0, 0, 0, 0]);
   const RR = roamRows();
   for (const r of RR) if (r[0] >= S.from && r[0] <= S.to && inDt(r[0])) for (let j = 2; j < 7; j++) hr[r[1]][j - 2] += r[j];
@@ -747,9 +762,10 @@ const FAQ = [
     ['「機器」を人数から外すのはなぜですか？', '<p>スマホは長くても15分で識別子を変えます（Bluetoothの仕様とAndroidの決まり。実際のデータでも確認しました）。16分以上同じ識別子で見えるものは、店の機器や識別子を変えない端末と考えて、人数から外しています。</p>'],
   ]],
   ['拠点・回遊', [
-    ['大手ビル西が合計に入っていないのはなぜですか？', '<p>商店街（A〜D棟）の外にあり、比べるための参考として置いている拠点だからです。拠点ごとの数字には出しますが、全体の来た人、回遊、推定には入れていません。画面では「大手ビル西（参考）」と表示し、最初は選ばれていない状態にしています。</p>'],
+    ['大手ビル西が合計に入っていないのはなぜですか？', '<p>商店街の外にあり、比べるための参考として置いている拠点だからです。拠点ごとの数字には出しますが、全体の来た人、回遊、推定には入れていません。画面では「大手ビル西（参考）」と表示し、最初は選ばれていない状態にしています。</p>'],
     ['回遊・通り抜け・寄り道回遊とは？', '<ul><li><b>回遊</b>：その日、2か所以上の拠点で見えた人です。</li><li><b>通り抜け</b>：回遊のうち、どの拠点にも1分以上いなかった人です。</li><li><b>寄り道回遊</b>：回遊のうち、どこかの拠点で1分以上いた人です。</li></ul><p>拠点から拠点へ歩いて数分の移動は追えますが、15分以上あいた移動は別の人として扱われることがあります。</p>'],
-    ['エリアを選ぶと数字が変わるのはなぜですか？', '<p>選んだエリアの拠点だけで、来た人と回遊を数え直すためです。たとえば商店街を選ぶと、A〜D棟のどこかで見えた人だけを数えます。</p>'],
+    ['エリアを選ぶと数字が変わるのはなぜですか？', '<p>選んだエリアの拠点だけで、来た人と回遊を数え直すためです。たとえば商店街を選ぶと、A・B・C棟のどこかで見えた人だけを数えます。</p>'],
+    ['D棟が商店街に入っていないのはなぜですか？', '<p>D棟のセンサーは、萱町通り（大きな通り）との角に面しています。商店街の中よりも、通りを行き交う人や車を多く拾うため、商店街の人出はA・B・C棟で見ています。朝市の日もA・B・C棟は普段の月曜の1.6〜1.9倍になりましたが、D棟はほとんど変わりませんでした。D棟は「その他」のエリアに入れていて、全体の来た人には含めています。画面では「D棟（萱町通り）」と表示しています。</p>'],
   ]],
   ['データの扱い', [
     ['個人が特定されることはありませんか？', '<p>センサーが受け取るのは、端末が周りに向けて出している識別子だけです。名前や電話番号、どのアプリを使っているかは受け取れません。識別子もそのままの形では保存せず、別の文字列に置き換えて保存しています。さらに、識別子は15分以内に変わり、変わる前と後を結びつける追跡はしていません。このページには、端末を見分ける情報は含まれていません。</p>'],
