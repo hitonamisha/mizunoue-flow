@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>水上ビル 人の流れ（概要）</title>
+<link rel="stylesheet" href="style.css?v=202612101900">
+<link rel="stylesheet" href="lite.css?v=202612101900">
+</head>
+<body>
+<header>
+  <div>
+    <h1>水上ビル 人の流れ（概要）</h1>
+    <p id="updated">データを読み込み中…</p>
+  </div>
+</header>
+<main class="lite">
+  <p class="lead">大豊商店街（水上ビル）に置いた小さなセンサーで、通りの人の多さを毎日自動で数えています。直近4週間の様子です。</p>
+  <div class="kpis" id="kpis"></div>
+  <div class="card"><div id="trend"><div class="empty">読み込み中…</div></div></div>
+  <div class="two">
+    <div class="card"><div id="hours"></div></div>
+    <div class="card"><div id="events"></div></div>
+  </div>
+  <div class="card"><div id="map"></div></div>
+  <div class="card about">
+    <h2>分かること・分からないこと</h2>
+    <ul>
+      <li><b>分かること</b>：時間帯ごとの人の多さ、隣り合う地点の間の移動、イベントの日と普段の日の違い。</li>
+      <li><b>分からないこと</b>：一人ひとりを駅から目的地まで追いかけること（スマートフォンの識別子が約15分で変わるため）。</li>
+      <li><b>数えているもの</b>：センサーが拾ったスマートフォンの台数をもとにした推定値です。人数そのものではありません。</li>
+      <li><b>データの扱い</b>：名前・電話番号は受け取りません。識別子はそのまま保存せず、変わった識別子どうしを結びつけることもしません。</li>
+    </ul>
+  </div>
+  <footer>合同会社ひとなみ舎</footer>
+</main>
+<div id="tip"></div>
+<script>window.DATA_URL = "https://script.google.com/macros/s/AKfycbx4nESh7A8xd4FskeCZVSkH9LoDtsNoBYUSjjGRcZSAztkteO1bCPXQ5sRDKQDhh2Y/exec";</script>
+<script src="lite.js?v=202612101900"></script>
+</body>
+</html>
