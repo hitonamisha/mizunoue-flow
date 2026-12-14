@@ -4,17 +4,18 @@
  */
 'use strict';
 
-const COLORS = { 'A棟': '#2563eb', 'B棟': '#059669', 'C棟': '#dc2626', 'D棟': '#d97706', 'ひとなる図書館': '#7c3aed', '大手ビル西': '#0d9488' };
-const EXTRA = ['#db2777', '#4b5563', '#65a30d', '#0891b2'];
+// 色は西→東の並びを意識した、水の色・黄土・墨の組み合わせ（2026-12-15 トンマナ変更）
+const COLORS = { 'ひとなる図書館': '#8FB3C0', 'D棟': '#1F4E5F', 'C棟': '#4F8597', 'B棟': '#B0873A', 'A棟': '#161616', '大手ビル西': '#A8A29A' };
+const EXTRA = ['#8C6D5A', '#5C5852', '#7E8C5A', '#3B6E80'];
 const CATS = [
-  { k: 'pass', name: '素通り', desc: '1分未満', color: '#93c5fd' },
-  { k: 'slow', name: 'ゆっくり', desc: '1〜5分', color: '#2563eb' },
-  { k: 'stay', name: '滞在', desc: '5〜16分（スマホは15分で識別子が変わるので、5分以上いた人）', color: '#1e3a8a' },
-  { k: 'device', name: '機器', desc: '16分以上（識別子を変えない端末・店の機器など。人数に入れない）', color: '#fbbf24' },
-  { k: 'car', name: '車', desc: 'A・B・D棟（中継で送る拠点）で1秒以下', color: '#d1d5db' },
+  { k: 'pass', name: '素通り', desc: '1分未満', color: '#A9C3CD' },
+  { k: 'slow', name: 'ゆっくり', desc: '1〜5分', color: '#5E8FA0' },
+  { k: 'stay', name: '滞在', desc: '5〜16分（スマホは15分で識別子が変わるので、5分以上いた人）', color: '#1F4E5F' },
+  { k: 'device', name: '機器', desc: '16分以上（識別子を変えない端末・店の機器など。人数に入れない）', color: '#D9B36A' },
+  { k: 'car', name: '車', desc: 'A・B・D棟（中継で送る拠点）で1秒以下', color: '#D8D4CC' },
 ];
 const WD = '日月火水木金土';
-const TABS = ['日別トレンド', '日報', '時系列', '滞在の内訳', 'ヒートマップ', '回遊', 'ノード間移動', '機器チェック', '拠点マップ', '地図', '店のイベント', 'よくある質問'];
+const TABS = ['日別トレンド', '日報', '時系列', '滞在の内訳', 'ヒートマップ', '回遊', 'ノード間移動', '機器チェック', '拠点マップ', '地図', '店のイベント', '人の波', '棟から棟へ', 'よくある質問'];
 
 let D, NDAY, HOL, EV, NODES, DAY, BASE, AREAS, REF, MAIN, ROT;
 // 推定台数＝識別子の数 − 滞在時間の合計（分）÷ R。R＝識別子が変わる平均の間隔（分）
@@ -187,30 +188,97 @@ function renderControls() {
   const ca = curArea();
   ar.appendChild(btn('すべて', isMainSel(), () => { S.sel = new Set(MAIN); render(); }));
   for (const [a, ks] of Object.entries(AREAS)) ar.appendChild(btn(a + '（' + ks.map(k => k.replace(/（.*）$/, '')).join('・').replace(/棟・(?=[A-Z]棟)/g, '・') + '）', ca === a, () => { S.sel = new Set(ks); render(); }));
-  const c = $('chips'); c.innerHTML = '';
-  for (const k of NODES) {
-    const b = el('button', 'chip' + (S.sel.has(k) ? '' : ' off'), k + (REF.has(k) ? '（参考）' : '')); b.style.background = COLORS[k];
-    b.onclick = () => { S.sel.has(k) ? S.sel.delete(k) : S.sel.add(k); render(); };
-    c.appendChild(b);
-  }
+  ar.appendChild(el('span', 'sep', '／'));
+  // 拠点ごと：押すとその拠点だけを選ぶ（いくつか組み合わせるときはビルの帯で足し引きする）
+  for (const k of westEast(NODES)) ar.appendChild(btn(k.replace(/（.*）$/, '') + (REF.has(k) ? '（参考）' : ''), S.sel.size === 1 && S.sel.has(k), () => { S.sel = new Set([k]); render(); }));
   const t = $('tabs'); t.innerHTML = '';
   TABS.forEach((l, i) => { const b = el('button', 'tab' + (S.tab === i ? ' on' : ''), l); b.onclick = () => { S.tab = i; history.replaceState(null, '', '#tab' + i); render(); }; t.appendChild(b); });
 }
 
+// 期間の来た人（全体・重複を除く）。est＝推定（識別子の入れ替わりを補正）
+function visSum(from, to) {
+  let v = 0, rs = 0, dur = 0, hasDur = true;
+  for (const r of roamRows()) if (r[0] >= from && r[0] <= to) { v += r[2]; rs += r[6]; if (r[7] == null) hasDur = false; else dur += r[7]; }
+  return { v, rs, dur, hasDur, est: hasDur ? estN(v, dur, ROT.est) : v };
+}
+// 拠点ごとの来た人（推定）。nodeDur が無い古いデータでは識別子の数
+function nodeEst(k, from, to) {
+  let v = 0, dur = 0;
+  for (let d = from; d <= to; d++) { const c = D.catDay[k]; v += c.pass[d] + c.slow[d] + c.stay[d]; dur += D.nodeDur && D.nodeDur[k] ? (D.nodeDur[k][d] || 0) : 0; }
+  return Math.max(0, estN(v, dur, ROT.est));
+}
+// 比べる相手：1日なら同じ曜日の過去4回（祝日・イベントの日を除く）、何日かなら直前の同じ日数
+function compareBase(fn) {
+  const len = S.to - S.from + 1;
+  if (S.from === NDAY - 1) return null;   // 今日は途中経過なので比べない
+  if (len === 1) {
+    const v = []; for (let w = 1; w <= 8 && v.length < 4; w++) { const x = S.from - 7 * w; if (x < 0) break; if (evName(x) || HOL.has(dayStr(x))) continue; v.push(fn(x, x)); }
+    return v.length ? { val: v.reduce((a, b) => a + b, 0) / v.length, label: 'いつもの' + WD[dow(S.from)] + '曜日' } : null;
+  }
+  if (S.from - len < 0) return null;
+  return { val: fn(S.from - len, S.from - 1) / len, label: '前の' + len + '日間' };
+}
+const rangeLabel = () => S.from === S.to ? (md(S.from) .replace('/', '月') + '日（' + WD[dow(S.from)] + '）') + (S.from === NDAY - 1 ? 'の' + D.generated.slice(11, 16) + 'まで' : '') : md(S.from) + '〜' + md(S.to);
+
+function renderLead() {
+  const days = rangeDays(), n = S.agg === 'sum' ? 1 : days.length, x = visSum(S.from, S.to);
+  // 全体・エリアは重複を除いた数。拠点を個別に選んだときは、その拠点ごとの推定の合計（2つ以上なら重複を含む）
+  const custom = curArea() === 'all' && !isMainSel(), picked = selNodes();
+  const sumN = (a, b) => picked.reduce((t, k) => t + nodeEst(k, a, b), 0);
+  const val = custom ? sumN(S.from, S.to) / n : x.est / n;
+  const avg = S.agg !== 'sum' && days.length > 1;
+  const base = S.agg === 'sum' ? null : compareBase(custom ? sumN : (a, b) => visSum(a, b).est);
+  let cmp = '';
+  if (base && base.val > 0) { const p = (val / base.val - 1) * 100; cmp = `<br>${base.label}より<span class="${p >= 0 ? 'lead-up' : ''}">${Math.abs(p).toFixed(0)}%${p >= 0 ? '多い' : '少ない'}</span>。`; }
+  const nodes = selNodes().filter(k => !REF.has(k));
+  const top = nodes.slice().sort((a, b) => nodeEst(b, S.from, S.to) - nodeEst(a, S.from, S.to))[0];
+  const hr = new Array(24).fill(0); for (const k of nodes) for (const d of days) for (let h = 0; h < 24; h++) { const c = D.catHr[k], i = d * 24 + h; hr[h] += c.pass[i] + c.slow[i] + c.stay[i]; }
+  const ph = hr.indexOf(Math.max(...hr));
+  const ev = days.map(evName).filter(Boolean);
+  const area = !custom ? (curArea() === 'all' ? '水上ビル' : curArea()) : picked.length <= 2 ? picked.map(k => k.replace(/（.*）$/, '')).join('と') : '選んだ' + picked.length + 'か所';
+  const unit = x.hasDur ? '（推定）' : '';
+  $('lead').innerHTML = `<h2 class="lead-h">${rangeLabel()}、${area}に来た人は${S.agg === 'sum' ? '延べ' : avg ? '1日平均' : ''}<br>約<span class="lead-n">${fmt(val)}</span>人${unit}。${cmp}` +
+    (ev.length ? `<br><span class="lead-up">${[...new Set(ev)].join('・')}</span>の日を含む。` : '') + `</h2>` +
+    `<dl class="lead-f"><dt>いちばん多い拠点</dt><dd>${top || '-'}</dd><dt>いちばん混む時間</dt><dd>${hr[ph] ? ph + '時台' : '-'}</dd>` +
+    (custom && picked.length > 1 ? `<dt>注意</dt><dd>拠点ごとの合計（重複を含む）</dd>` : '') +
+    (!custom && x.hasDur ? `<dt>推定の幅</dt><dd>${fmt(estN(x.v, x.dur, ROT.lo) / n)}〜${fmt(estN(x.v, x.dur, ROT.hi) / n)}</dd><dt>識別子の数</dt><dd>${fmt(x.v / n)}</dd>` : '') +
+    `<dt>数えた範囲</dt><dd>${custom ? picked.join('・') : areaLabel()}</dd></dl>`;
+}
+
+// ビルの帯：西（駅）→東（公園）の実際の並び。押すと拠点の選択を入れたり外したりする（前の色ラベルと同じ働き）
+function renderStrip() {
+  const box = $('strip'); box.innerHTML = '';
+  const ks = NODES.slice().sort((a, b) => D.locs && D.locs[a] && D.locs[b] ? D.locs[a][1] - D.locs[b][1] : 0);
+  const n = S.agg === 'sum' ? 1 : S.to - S.from + 1;
+  const vals = Object.fromEntries(ks.map(k => [k, nodeEst(k, S.from, S.to) / n]));
+  const mx = Math.max(1, ...ks.filter(k => !REF.has(k)).map(k => vals[k]));
+  const base = S.agg === 'sum' ? null : Object.fromEntries(ks.map(k => [k, compareBase((a, b) => nodeEst(k, a, b))]));
+  const W = ['#DCE6EA', '#A9C3CD', '#6F98A8', '#3B6E80', '#1F4E5F'];
+  const shade = t => W[Math.min(W.length - 1, Math.floor(t * W.length))];
+  box.appendChild(el('div', 'strip-ends', '<span>← 豊橋駅（西）</span><span>（東）豊橋公園 →</span>'));
+  const row = el('div', 'strip-row');
+  for (const k of ks) {
+    const on = S.sel.has(k), ref = REF.has(k), t = vals[k] / mx;
+    const b = el('button', 'strip-b' + (on ? '' : ' off') + (ref ? ' ref' : ''));
+    const p = base && base[k] && base[k].val > 0 ? (vals[k] / base[k].val - 1) * 100 : null;
+    b.innerHTML = `<i style="background:${ref ? '#E9E6E0' : shade(t)}"></i><b>${k}${ref ? '<small>（参考）</small>' : ''}</b><span class="strip-v">${fmt(vals[k])}</span>` +
+      (p == null ? '' : `<span class="strip-p${p >= 0 ? ' up' : ''}">${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(0)}%</span>`);
+    b.title = (on ? '押すと外す' : '押すと選ぶ') + '（' + k + '）';
+    b.onclick = () => { S.sel.has(k) ? S.sel.delete(k) : S.sel.add(k); render(); };
+    row.appendChild(b);
+  }
+  box.appendChild(row);
+  box.appendChild(el('div', 'strip-note', '色が濃いほど来た人が多い ／ 数字＝来た人（推定' + (S.agg === 'sum' ? '・延べ' : n > 1 ? '・1日平均' : '') + '） ／ ％＝' + (base && Object.values(base).find(Boolean) ? Object.values(base).find(Boolean).label + 'との差' : '比べる相手なし') + ' ／ 押すと拠点を選ぶ・外す'));
+}
+
 function renderKpis() {
   const days = rangeDays(), nodes = selNodes();
-  let v = 0, rs = 0, dur = 0, hasDur = true;
-  for (const r of roamRows()) if (r[0] >= S.from && r[0] <= S.to) { v += r[2]; rs += r[6]; if (r[7] == null) hasDur = false; else dur += r[7]; }
+  const { v, rs, dur, hasDur } = visSum(S.from, S.to);
   let pass = 0, stay = 0;
   for (const k of nodes) for (const d of days) { pass += D.catDay[k].pass[d]; stay += D.catDay[k].slow[d] + D.catDay[k].stay[d]; }
   let cov = 0; for (const k of nodes) for (const d of days) cov += DAY[k][d].cov;
   const n = S.agg === 'sum' ? 1 : days.length, est = estN(v, dur, ROT.est);
-  const visCard = !hasDur
-    ? (S.agg === 'sum' ? ['来た人（延べ・' + days.length + '日間）', fmt(v), areaLabel() + '・1日ごとの人数の合計（毎日来る人は日数分）'] : ['来た人（1日平均）', fmt(v / days.length), areaLabel() + '・車と機器を除く'])
-    : [(S.agg === 'sum' ? '来た人（推定・延べ' + days.length + '日間）' : '来た人（推定・1日平均）'), fmt(est / n),
-       '幅 ' + fmt(estN(v, dur, ROT.lo) / n) + '〜' + fmt(estN(v, dur, ROT.hi) / n) + '・識別子の数 ' + fmt(v / n) + '・' + areaLabel()];
   const cards = [
-    visCard,
     ...(hasDur && est > 0 ? [['平均滞在（推定）', (dur / 60 / est).toFixed(1) + '分', '1台あたり・識別子が約' + ROT.est + '分で変わる分を補正']] : []),
     ['立ち寄り率', pct(stay, pass + stay) + '%', '選んだ拠点で1分以上いた人の割合'],
     ['寄り道回遊率', pct(rs, v) + '%', areaLabel() + 'の中で2か所以上・どこかで1分以上'],
@@ -231,7 +299,7 @@ function niceStep(x) { const p = Math.pow(10, Math.floor(Math.log10(x || 1))); f
 function yAxis(g, L, R, T, ph, W, ymax, yfmt) {
   const step = niceStep(ymax / 4); ymax = Math.ceil(ymax / step) * step || 1;
   const Y = v => T + ph - v / ymax * ph;
-  g.strokeStyle = '#eef0f3'; g.fillStyle = '#6b7280'; g.textAlign = 'right';
+  g.strokeStyle = '#E4E0D9'; g.fillStyle = '#77736C'; g.textAlign = 'right';
   for (let v = 0; v <= ymax + 1e-9; v += step) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(W - R, Y(v)); g.stroke(); g.fillText(yfmt(v), L - 6, Y(v) + 4); }
   return Y;
 }
@@ -247,7 +315,7 @@ function lineChart(box, { n, series, label, hoverLabel, yfmt, bands }) {
   for (const b of bands || []) { g.fillStyle = b.color; const x0 = n <= 1 ? L : X(b.a), x1 = n <= 1 ? L + pw : X(b.b); g.fillRect(x0, T, Math.max(1, x1 - x0), ph); }
   const Y = yAxis(g, L, R, T, ph, W, ymax || 1, yfmt);
   const nt = Math.max(1, Math.min(n, Math.floor(pw / 70)));
-  g.fillStyle = '#6b7280';
+  g.fillStyle = '#77736C';
   for (let t = 0; t < nt; t++) { const i = nt === 1 ? 0 : Math.round(t * (n - 1) / (nt - 1)); g.save(); g.translate(X(i), T + ph + 8); g.rotate(-Math.PI / 5); g.textAlign = 'right'; g.fillText(label(i), 0, 4); g.restore(); }
   for (const s of series) {
     g.strokeStyle = s.color; g.lineWidth = 1.6; g.beginPath(); let pen = false;
@@ -276,7 +344,7 @@ function stackBars(box, { cats, stacks, yfmt, tipFn, H, line, bands }) {
   for (let i = 0; i < n; i++) {
     let acc = 0;
     for (const st of stacks) { const v = st.vals[i] || 0; g.fillStyle = st.color; g.fillRect(L + i * bw + bw * 0.15, Y(acc + v), Math.max(1, bw * 0.7), Y(acc) - Y(acc + v)); acc += v; }
-    if (i % every === 0) { g.fillStyle = '#6b7280'; g.textAlign = 'center'; g.fillText(cats[i], L + i * bw + bw / 2, T + ph + 16); }
+    if (i % every === 0) { g.fillStyle = '#77736C'; g.textAlign = 'center'; g.fillText(cats[i], L + i * bw + bw / 2, T + ph + 16); }
   }
   if (line) {
     g.strokeStyle = line.color; g.lineWidth = 2; g.beginPath(); let pen = false;
@@ -292,12 +360,12 @@ function dayBands(a, b, per) {
   const out = [];
   for (let d = a; d <= b; d++) {
     const i0 = (d - a) * per - (per === 1 ? 0.5 : 0), i1 = (d - a + 1) * per - (per === 1 ? 0.5 : 1);
-    if (evName(d)) out.push({ a: i0, b: i1, color: 'rgba(234,88,12,.12)' });
-    else if (isOff(d)) out.push({ a: i0, b: i1, color: 'rgba(37,99,235,.06)' });
+    if (evName(d)) out.push({ a: i0, b: i1, color: 'rgba(226,68,47,.10)' });
+    else if (isOff(d)) out.push({ a: i0, b: i1, color: 'rgba(31,78,95,.06)' });
   }
   return out;
 }
-const BAND_NOTE = '薄い青＝土日祝、薄いオレンジ＝朝市・まつり・イベントの日。';
+const BAND_NOTE = '薄いグレー＝土日祝、薄い朱＝朝市・まつり・イベントの日。';
 
 // ---------------------------------------------------------------- 時系列
 function tabSeries(p) {
@@ -383,8 +451,8 @@ function tabHeat(p) {
   p.appendChild(el('p', 'note', S.hmMetric === 'count' ? '1時間あたりの延べ端末数の平均（車・機器を含む）。色が濃いほど多い。祝日は「祝」の行にまとめた。' : 'その時間にいた人のうち、その拠点で1分以上いた人の割合。濃いほど「止まる」時間帯。人が少ない枠は空白。'));
   let h = '<div class="scroll"><table class="grid"><tr><th></th>' + [...Array(24).keys()].map(x => `<th>${x}</th>`).join('') + '</tr>';
   ['月', '火', '水', '木', '金', '土', '日', '祝'].forEach((l, r) => {
-    h += `<tr><th>${l}</th>` + val[r].map((v, hh) => v == null ? '<td style="background:#f3f4f6;min-width:34px"></td>' :
-      `<td title="${l} ${hh}時: ${S.hmMetric === 'count' ? fmt(v) + '台' : v.toFixed(1) + '%'}" style="min-width:34px;background:rgba(37,99,235,${(0.06 + 0.94 * (v - mn) / ((mx - mn) || 1)).toFixed(2)})"></td>`).join('') + '</tr>';
+    h += `<tr><th>${l}</th>` + val[r].map((v, hh) => v == null ? '<td style="background:#ECE9E3;min-width:34px"></td>' :
+      `<td title="${l} ${hh}時: ${S.hmMetric === 'count' ? fmt(v) + '台' : v.toFixed(1) + '%'}" style="min-width:34px;background:rgba(31,78,95,${(0.06 + 0.94 * (v - mn) / ((mx - mn) || 1)).toFixed(2)})"></td>`).join('') + '</tr>';
   });
   p.insertAdjacentHTML('beforeend', h + '</table></div>');
 }
@@ -429,7 +497,7 @@ function tabDailyChart(p) {
   let line = null;
   if (S.dayMode === 'people') {
     const byDay = {}; for (const r of roamRows()) byDay[r[0]] = (byDay[r[0]] || 0) + r[2];
-    line = { name: '来た人（重複を除く・' + areaLabel().replace(/（.*）/, '') + '）', color: '#111827', vals: days.map(d => byDay[d] || null) };
+    line = { name: '来た人（重複を除く・' + areaLabel().replace(/（.*）/, '') + '）', color: '#161616', vals: days.map(d => byDay[d] || null) };
   }
   p.insertBefore(el('p', 'note', line ? '棒＝拠点ごとの来た人を積んだもの（2か所以上を回った人は重ねて数える）。黒い線＝同じ人を1回だけ数えた人数。棒と線の差が、回遊による重なり。' : '棒の高さは拠点ごとの値を足したもので、人数ではない（人数を見るなら「来た人（分類後）」を選ぶ）。積み上げは一番下以外の増減が読みにくいので、拠点ごとの変化は「折れ線」で見る。'), box);
   stackBars(box, { cats: days.map(md), stacks: series.map(s => ({ name: s.name, color: s.color, vals: s.vals })), yfmt: yf, line, bands: dayBands(S.from, S.to, 1).map(b => ({ a: b.a, b: b.b, color: b.color })),
@@ -445,8 +513,8 @@ function tabRoam(p) {
   for (const r of RR) if (r[0] >= S.from && r[0] <= S.to && inDt(r[0])) for (let j = 2; j < 7; j++) hr[r[1]][j - 2] += r[j];
   const box = el('div'); p.appendChild(box);
   const rs = hr.map(x => pct(x[4], x[0])), wt = hr.map(x => pct(x[3], x[0]));
-  stackBars(box, { cats: [...Array(24).keys()].map(String), stacks: [{ name: '寄り道回遊', color: '#059669', vals: rs }, { name: '通り抜け', color: '#cbd5e1', vals: wt }], yfmt: v => v + '%',
-    tipFn: i => `<b>${i}時に来た人</b><br>来た人 ${fmt(hr[i][0])}<br><span style="color:#34d399">■</span> 寄り道回遊 ${rs[i]}%<br><span style="color:#cbd5e1">■</span> 通り抜け ${wt[i]}%<br>3か所以上 ${pct(hr[i][2], hr[i][0])}%` });
+  stackBars(box, { cats: [...Array(24).keys()].map(String), stacks: [{ name: '寄り道回遊', color: '#B0873A', vals: rs }, { name: '通り抜け', color: '#D8D4CC', vals: wt }], yfmt: v => v + '%',
+    tipFn: i => `<b>${i}時に来た人</b><br>来た人 ${fmt(hr[i][0])}<br><span style="color:#B0873A">■</span> 寄り道回遊 ${rs[i]}%<br><span style="color:#D8D4CC">■</span> 通り抜け ${wt[i]}%<br>3か所以上 ${pct(hr[i][2], hr[i][0])}%` });
   const ok = [...Array(24).keys()].filter(i => hr[i][0] >= 200);
   if (ok.length) {
     const hi = ok.reduce((a, b) => rs[b] > rs[a] ? b : a), wh = ok.reduce((a, b) => wt[b] > wt[a] ? b : a);
@@ -461,21 +529,21 @@ function tabRoam(p) {
   for (const r of RR) { if (!byDay[r[0]]) byDay[r[0]] = [0, 0, 0, 0, 0]; for (let j = 2; j < 7; j++) byDay[r[0]][j - 2] += r[j]; }
   const g = f => days.map(d => { const x = byDay[d]; return x && x[0] >= 500 ? f(x) : null; });
   const b2 = el('div'); sec.appendChild(b2);
-  lineChart(b2, { n: days.length, series: [{ name: '2か所以上', color: '#2563eb', vals: g(x => x[1] / x[0] * 100) }, { name: '寄り道回遊', color: '#059669', vals: g(x => x[4] / x[0] * 100) }, { name: '3か所以上', color: '#7c3aed', vals: g(x => x[2] / x[0] * 100) }],
+  lineChart(b2, { n: days.length, series: [{ name: '2か所以上', color: '#1F4E5F', vals: g(x => x[1] / x[0] * 100) }, { name: '寄り道回遊', color: '#B0873A', vals: g(x => x[4] / x[0] * 100) }, { name: '3か所以上', color: '#6F98A8', vals: g(x => x[2] / x[0] * 100) }],
     label: i => mdw(days[i]), hoverLabel: i => mdw(days[i]) + (evName(days[i]) ? ' ' + evName(days[i]) : '') + (byDay[days[i]] ? '　来た人 ' + fmt(byDay[days[i]][0]) : ''), yfmt: v => (Math.round(v * 10) / 10) + '%', bands: dayBands(S.from, S.to, 1) });
 
   // 拠点ごと
   sec = el('div', 'sec'); p.appendChild(sec);
   head(sec, '拠点ごとの回遊', dtButtons());
-  sec.appendChild(el('p', 'note', 'その拠点で見えた人を100%として、<b>ここで1分以上いた</b>割合と、<b>ほかの拠点にも行った</b>割合（緑＝寄り道回遊、グレー＝通り抜け）。'));
+  sec.appendChild(el('p', 'note', 'その拠点で見えた人を100%として、<b>ここで1分以上いた</b>割合と、<b>ほかの拠点にも行った</b>割合（黄土＝寄り道回遊、グレー＝通り抜け）。'));
   const agg = {}; for (const k of NODES) agg[k] = [0, 0, 0, 0, 0, 0];
   for (const r of D.roamNode) if (r[0] >= S.from && r[0] <= S.to && inDt(r[0]) && agg[r[1]]) for (let j = 2; j < 8; j++) agg[r[1]][j - 2] += r[j];
   let h = '<table class="list"><tr><th>拠点</th><th class="r">来た人</th><th style="width:28%">ここで1分以上いた</th><th style="width:36%">ほかの拠点にも行った</th><th class="r">平均の拠点数</th></tr>';
   for (const k of selNodes()) {
     const [v, here, r, w, rsn, locs] = agg[k]; if (!v) continue;
     h += `<tr><td><span style="color:${COLORS[k]}">●</span> ${k}</td><td class="r">${fmt(v)}</td>
-      <td><div class="barcell"><div class="bar"><div style="width:${pct(here, v)}%;background:#2563eb"></div></div><span class="r" style="width:44px">${pct(here, v)}%</span></div></td>
-      <td><div class="barcell"><div class="bar" title="寄り道回遊 ${pct(rsn, v)}%／通り抜け ${pct(w, v)}%"><div style="width:${pct(rsn, v)}%;background:#059669"></div><div style="width:${pct(w, v)}%;background:#cbd5e1"></div></div><span class="r" style="width:150px">${pct(r, v)}%（寄り道 ${pct(rsn, v)}%）</span></div></td>
+      <td><div class="barcell"><div class="bar"><div style="width:${pct(here, v)}%;background:#1F4E5F"></div></div><span class="r" style="width:44px">${pct(here, v)}%</span></div></td>
+      <td><div class="barcell"><div class="bar" title="寄り道回遊 ${pct(rsn, v)}%／通り抜け ${pct(w, v)}%"><div style="width:${pct(rsn, v)}%;background:#B0873A"></div><div style="width:${pct(w, v)}%;background:#D8D4CC"></div></div><span class="r" style="width:150px">${pct(r, v)}%（寄り道 ${pct(rsn, v)}%）</span></div></td>
       <td class="r">${(locs / v).toFixed(2)}</td></tr>`;
   }
   sec.insertAdjacentHTML('beforeend', h + '</table>');
@@ -491,9 +559,9 @@ function tabRoam(p) {
   for (const a of nodes) {
     h += `<tr><th style="text-align:right">${a}</th>`;
     for (const b of nodes) {
-      if (a === b) { h += '<td style="background:#f3f4f6;min-width:96px">—</td>'; continue; }
+      if (a === b) { h += '<td style="background:#ECE9E3;min-width:96px">—</td>'; continue; }
       const x = cv[key(a, b)] || [0, 0], al = (0.05 + 0.9 * Math.sqrt(x[0] / mx));
-      h += `<td style="min-width:96px;height:32px;background:rgba(5,150,105,${al.toFixed(2)});color:${al > 0.5 ? '#fff' : '#111'}" title="${a}×${b}: ${fmt(x[0])}人（うち寄り道あり ${fmt(x[1])}人）">${fmt(x[0])}<br><span style="font-size:10px;opacity:.8">(${fmt(x[1])})</span></td>`;
+      h += `<td style="min-width:96px;height:32px;background:rgba(176,135,58,${al.toFixed(2)});color:${al > 0.5 ? '#fff' : '#161616'}" title="${a}×${b}: ${fmt(x[0])}人（うち寄り道あり ${fmt(x[1])}人）">${fmt(x[0])}<br><span style="font-size:10px;opacity:.8">(${fmt(x[1])})</span></td>`;
     }
     h += '</tr>';
   }
@@ -516,9 +584,9 @@ function tabMoves(p) {
   for (const a of nodes) {
     h += `<tr><th style="text-align:right">${a}</th>`;
     for (const b of nodes) {
-      if (a === b) { h += '<td style="background:#f3f4f6;min-width:90px">—</td>'; continue; }
+      if (a === b) { h += '<td style="background:#ECE9E3;min-width:90px">—</td>'; continue; }
       const x = M[a + '→' + b], v = val(x), al = 0.05 + 0.9 * Math.sqrt(v / mx);
-      h += `<td style="min-width:90px;height:30px;background:rgba(37,99,235,${al.toFixed(2)});color:${al > 0.5 ? '#fff' : '#111'}" title="${a}→${b}: ${fmt(v)}件">${fmt(v)}</td>`;
+      h += `<td style="min-width:90px;height:30px;background:rgba(31,78,95,${al.toFixed(2)});color:${al > 0.5 ? '#fff' : '#161616'}" title="${a}→${b}: ${fmt(v)}件">${fmt(v)}</td>`;
     }
     h += '</tr>';
   }
@@ -540,18 +608,18 @@ function tabMoves(p) {
 function tabCheck(p) {
   head(p, '拠点ごとのデータの届き方');
   p.appendChild(el('p', 'note', '色＝その日の稼働率（30分枠のうちデータが届いた割合）。記号：▼ 10〜16時が普段の半分未満／▲ 普段の1.8倍超／☾ 夜0〜5時が普段の2倍超。普段＝同じ拠点の平日・休日別の中央値（イベント日を除く）。マウスを乗せると数字が出る。今日の分は途中なので低く出る。' +
-    '<span class="lg"><span style="background:#16a34a"></span>95%以上<span style="background:#86efac"></span>80%〜<span style="background:#fde047"></span>60%〜<span style="background:#f87171"></span>60%未満<span style="background:#e5e7eb"></span>データなし</span>'));
+    '<span class="lg"><span style="background:#1F4E5F"></span>95%以上<span style="background:#6F98A8"></span>80%〜<span style="background:#D9B36A"></span>60%〜<span style="background:#E2442F"></span>60%未満<span style="background:#D8D4CC"></span>データなし</span>'));
   let h = '<div class="scroll"><table class="grid"><tr><th></th>';
-  for (let d = S.from; d <= S.to; d++) { const dd = new Date(T0() + d * 864e5).getUTCDate(); h += `<th style="${isOff(d) ? 'color:#2563eb;' : ''}${evName(d) ? 'background:#ffedd5' : ''}">${dd === 1 || d === S.from ? md(d) : dd}</th>`; }
+  for (let d = S.from; d <= S.to; d++) { const dd = new Date(T0() + d * 864e5).getUTCDate(); h += `<th style="${isOff(d) ? 'color:#1F4E5F;' : ''}${evName(d) ? 'background:#F6DED8' : ''}">${dd === 1 || d === S.from ? md(d) : dd}</th>`; }
   h += '</tr>';
   for (const k of selNodes()) {
     h += `<tr><th style="text-align:right">${k}</th>`;
     for (let d = S.from; d <= S.to; d++) {
       const r = DAY[k][d], cv = r.cov / 48, f = flags(k, d);
-      const bg = r.cov === 0 ? '#e5e7eb' : cv >= 0.95 ? '#16a34a' : cv >= 0.8 ? '#86efac' : cv >= 0.6 ? '#fde047' : '#f87171';
+      const bg = r.cov === 0 ? '#D8D4CC' : cv >= 0.95 ? '#1F4E5F' : cv >= 0.8 ? '#6F98A8' : cv >= 0.6 ? '#D9B36A' : '#E2442F';
       const sym = (f.includes('low') ? '▼' : '') + (f.includes('high') ? '▲' : '') + (f.includes('night') ? '☾' : '');
       const b = isOff(d) ? BASE[k].off : BASE[k].on;
-      h += `<td style="background:${bg};color:${cv >= 0.95 ? '#fff' : '#111'}" title="${k} ${mdw(d)}${evName(d) ? ' ' + evName(d) : ''}&#10;稼働率 ${Math.round(cv * 100)}%&#10;10〜16時 ${fmt(r.day)}（普段 ${b == null ? '-' : fmt(b)}）&#10;夜0〜5時 ${r.night == null ? '-' : r.night.toFixed(1)}/30分（普段 ${BASE[k].night == null ? '-' : BASE[k].night.toFixed(1)}）">${sym}</td>`;
+      h += `<td style="background:${bg};color:${cv >= 0.95 ? '#fff' : '#161616'}" title="${k} ${mdw(d)}${evName(d) ? ' ' + evName(d) : ''}&#10;稼働率 ${Math.round(cv * 100)}%&#10;10〜16時 ${fmt(r.day)}（普段 ${b == null ? '-' : fmt(b)}）&#10;夜0〜5時 ${r.night == null ? '-' : r.night.toFixed(1)}/30分（普段 ${BASE[k].night == null ? '-' : BASE[k].night.toFixed(1)}）">${sym}</td>`;
     }
     h += '</tr>';
   }
@@ -710,7 +778,7 @@ function tabBubble(p) {
       const fm = Math.max(1, ...Object.values(F).map(x => x.a + x.b));
       Object.entries(F).sort((x, y) => (x[1].a + x[1].b) - (y[1].a + y[1].b)).forEach(([key, x]) => {
         const [a, b] = key.split('|'), n = x.a + x.b; if (!n) return;
-        L.polyline([L0[a], L0[b]], { color: '#475569', weight: 1 + 11 * n / fm, opacity: 0.25 + 0.45 * n / fm })
+        L.polyline([L0[a], L0[b]], { color: '#3B6E80', weight: 1 + 11 * n / fm, opacity: 0.25 + 0.45 * n / fm })
           .bindTooltip(`${a}→${b}：${fmt(x.a / nd)}人/日<br>${b}→${a}：${fmt(x.b / nd)}人/日`, { sticky: true }).addTo(map);
       });
     }
@@ -776,9 +844,9 @@ function tabShopEv(p) {
       l.forEach((n, i) => { pos[n] = [seg[b][0] + 14 + (i + .5) / l.length * (seg[b][1] - seg[b][0] - 28), MID + (i % 2 ? 14 : -14)]; }); });
     let h = '';
     SE_BLD.forEach(b => { const [a, z] = seg[b];
-      h += `<rect x="${a}" y="${MID - BH / 2}" width="${z - a}" height="${BH}" rx="6" fill="#e5e7eb" stroke="#d1d5db"/><text x="${a + 10}" y="${MID - BH / 2 + 22}" font-size="18" font-weight="700" fill="#9ca3af">${b}</text>`; });
-    h += `<rect x="8" y="${MID - BH / 2}" width="78" height="${BH}" rx="6" fill="none" stroke="#6b7280" stroke-dasharray="4 3"/><text x="47" y="${MID + 6}" text-anchor="middle" font-size="15" font-weight="700" fill="#1f2937">豊橋駅</text>`;
-    pts.forEach(n => { const has = !!by[n], c = off.includes(n) ? '#9ca3af' : has ? '#dc2626' : '#6b7280';
+      h += `<rect x="${a}" y="${MID - BH / 2}" width="${z - a}" height="${BH}" rx="0" fill="#D8D4CC" stroke="#D8D4CC"/><text x="${a + 10}" y="${MID - BH / 2 + 22}" font-size="18" font-weight="700" fill="#A8A29A">${b}</text>`; });
+    h += `<rect x="8" y="${MID - BH / 2}" width="78" height="${BH}" rx="0" fill="none" stroke="#77736C" stroke-dasharray="4 3"/><text x="47" y="${MID + 6}" text-anchor="middle" font-size="15" font-weight="700" fill="#161616">豊橋駅</text>`;
+    pts.forEach(n => { const has = !!by[n], c = off.includes(n) ? '#A8A29A' : has ? '#E2442F' : '#77736C';
       h += `<circle cx="${pos[n][0]}" cy="${pos[n][1]}" r="${has ? 6 : 3}" fill="${c}" opacity="${has ? 1 : .45}"><title>${esc(n)}</title></circle>`; });
     // 吹き出し：上下2段ずつのレーンに、重ならないよう左から置く
     const CW = 200, CH = 58, lanes = [[30, -1e9], [MID + BH / 2 + 104, -1e9], [104, -1e9], [MID + BH / 2 + 30, -1e9]];
@@ -786,7 +854,7 @@ function tabShopEv(p) {
       const x = pos[n][0], y = pos[n][1]; let bx = Math.max(8, Math.min(W - CW - 8, x - CW / 2));
       let ln = lanes.find(l => bx >= l[1] + 8); if (!ln) { ln = lanes.reduce((a, b) => a[1] < b[1] ? a : b); bx = Math.min(W - CW - 8, ln[1] + 8); }
       ln[1] = bx + CW;
-      const ly = ln[0] < MID ? ln[0] + CH : ln[0], co = callout(n), col = off.includes(n) ? '#9ca3af' : '#dc2626', on = S.seSel === n;
+      const ly = ln[0] < MID ? ln[0] + CH : ln[0], co = callout(n), col = off.includes(n) ? '#A8A29A' : '#E2442F', on = S.seSel === n;
       const t = co.title.length > 14 ? co.title.slice(0, 13) + '…' : co.title;
       // 1行目（店名＋見出し）が枠に収まるように、文字幅をざっくり見積もって見出しを詰める
       const wd = (str, z) => [...str].reduce((a, c) => a + (c.charCodeAt(0) < 256 ? z * .58 : z), 0);
@@ -794,9 +862,9 @@ function tabShopEv(p) {
       while (hd.length > 1 && wd(nm, 15) + wd(hd, 12) > CW - 22) hd = hd.slice(0, -2) + '…';
       h += `<g class="se-co" data-i="${names.indexOf(n)}" tabindex="0" role="button" style="cursor:pointer"><title>${esc(n + '：' + co.title)}</title>` +
         `<line x1="${x}" y1="${y}" x2="${Math.max(bx + 14, Math.min(bx + CW - 14, x))}" y2="${ly}" stroke="${col}" stroke-width="2"/>` +
-        `<rect x="${bx}" y="${ln[0]}" width="${CW}" height="${CH}" rx="10" fill="${on ? col : '#fff'}" stroke="${col}" stroke-width="2"/>` +
-        `<text x="${bx + 12}" y="${ln[0] + 23}" font-size="15" font-weight="700" fill="${on ? '#fff' : '#1f2937'}">${esc(nm)}<tspan font-size="12" fill="${on ? '#fff' : col}">${esc(hd)}</tspan></text>` +
-        `<text x="${bx + 12}" y="${ln[0] + 44}" font-size="13" fill="${on ? '#fff' : '#6b7280'}">${esc(t + co.more)}</text></g>`;
+        `<rect x="${bx}" y="${ln[0]}" width="${CW}" height="${CH}" rx="0" fill="${on ? col : '#fff'}" stroke="${col}" stroke-width="2"/>` +
+        `<text x="${bx + 12}" y="${ln[0] + 23}" font-size="15" font-weight="700" fill="${on ? '#fff' : '#161616'}">${esc(nm)}<tspan font-size="12" fill="${on ? '#fff' : col}">${esc(hd)}</tspan></text>` +
+        `<text x="${bx + 12}" y="${ln[0] + 44}" font-size="13" fill="${on ? '#fff' : '#77736C'}">${esc(t + co.more)}</text></g>`;
     });
     const sc = el('div', 'scroll se-plan', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="水上ビルの見取り図と、イベントのある店の吹き出し">${h}</svg>`);
     p.appendChild(sc);
@@ -810,10 +878,10 @@ function tabShopEv(p) {
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'bm-tiles', attribution: '© OpenStreetMap contributors' }).addTo(map);
       if (S.seMapView) map.setView(S.seMapView[0], S.seMapView[1]); else map.fitBounds([[34.7615, 137.3830], [34.7625, 137.3915]], { padding: [110, 30] });
       map.on('moveend', () => { S.seMapView = [map.getCenter(), map.getZoom()]; });
-      Object.keys(M.shops).filter(n => inBox(shop(n)) && !by[n]).forEach(n => L.circleMarker([shop(n).lat, shop(n).lng], { radius: 3, weight: 0, fillOpacity: .5, fillColor: '#6b7280' }).bindTooltip(esc(n)).addTo(map));
+      Object.keys(M.shops).filter(n => inBox(shop(n)) && !by[n]).forEach(n => L.circleMarker([shop(n).lat, shop(n).lng], { radius: 3, weight: 0, fillOpacity: .5, fillColor: '#77736C' }).bindTooltip(esc(n)).addTo(map));
       names.forEach((n, i) => {
         const s = shop(n), co = callout(n), isO = off.includes(n), t = co.title.length > 16 ? co.title.slice(0, 15) + '…' : co.title;
-        const mk = L.circleMarker([s.lat, s.lng], { radius: 7, color: '#fff', weight: 2, fillColor: isO ? '#9ca3af' : '#dc2626', fillOpacity: 1 }).addTo(map);
+        const mk = L.circleMarker([s.lat, s.lng], { radius: 7, color: '#fff', weight: 2, fillColor: isO ? '#A8A29A' : '#E2442F', fillOpacity: 1 }).addTo(map);
         mk.bindTooltip(`<b>${esc(n)}</b><i>${esc(co.head)}</i><br>${esc(t + co.more)}`, { permanent: true, interactive: true,
           direction: i % 2 ? 'bottom' : 'top', offset: [0, i % 2 ? 8 : -8], className: 'se-tt' + (isO ? ' off' : '') + (S.seSel === n ? ' on' : '') });
         mk.on('click', () => pick(n)); mk.getTooltip().on('click', () => pick(n));
@@ -901,13 +969,84 @@ function tabFaq(p) {
 }
 
 // ---------------------------------------------------------------- 描画
+// ---------------------------------------------------------------- 人の波・棟から棟へ（2026-12-15）
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svgEl(w, h) { const v = document.createElementNS(SVGNS, 'svg'); v.setAttribute('viewBox', `0 0 ${w} ${h}`); v.setAttribute('width', '100%'); v.style.display = 'block'; return v; }
+function sv(p, tag, a, txt) { const e = document.createElementNS(SVGNS, tag); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; p.appendChild(e); return e; }
+const westEast = ks => ks.slice().sort((a, b) => D.locs && D.locs[a] && D.locs[b] ? D.locs[a][1] - D.locs[b][1] : 0);
+const WAVE = ['#A9C3CD', '#8FB3C0', '#6F98A8', '#4F8597', '#3B6E80', '#1F4E5F'];
+
+// 1時間ごとの人の波を、選んだ拠点ごとに西→東の順で積む
+function tabWaves(p) {
+  const MAXD = 31, to = S.to, from = Math.max(S.from, S.to - MAXD + 1), days = to - from + 1, n = days * 24;
+  head(p, '人の波', []);
+  p.appendChild(el('p', 'note', '1時間ごとに見えた人（素通り＋ゆっくり＋滞在。識別子の数）を、拠点ごとに<b>西（駅）→東（公園）の順</b>で上から積んだもの。各段の高さはその拠点の期間中の最大を基準にしているので、<b>形（いつ混むか）</b>を比べる用。朱の点＝期間中いちばん混んだ時間。薄い帯＝土日祝、薄い朱＝朝市・まつり・イベントの日。' + (S.to - S.from + 1 > MAXD ? `期間が長いので、最後の${MAXD}日分を表示。` : '')));
+  const ks = westEast(selNodes()), box = el('div', 'scroll'); p.appendChild(box);
+  const W = Math.max(720, box.clientWidth || 1180), rowH = 58, top = 24, H = top + ks.length * rowH + 4, v = svgEl(W, H);
+  const X = i => i / Math.max(1, n - 1) * W;
+  for (let j = 0; j < days; j++) {
+    const d = from + j, xa = X(j * 24), xb = X(Math.min(n - 1, j * 24 + 24));
+    if (evName(d)) sv(v, 'rect', { x: xa, y: top, width: xb - xa, height: H - top, fill: 'rgba(226,68,47,.10)' });
+    else if (isOff(d)) sv(v, 'rect', { x: xa, y: top, width: xb - xa, height: H - top, fill: '#E9E6E0' });
+    sv(v, 'line', { x1: xa, x2: xa, y1: top - 6, y2: H, stroke: '#D8D4CC' });
+    if (days <= 14 || j % Math.ceil(days / 14) === 0) sv(v, 'text', { x: xa + 4, y: 14, 'font-size': 11, fill: '#77736C' }, mdw(d) + (evName(d) ? ' ' + evName(d) : ''));
+  }
+  ks.forEach((k, r) => {
+    const base = top + (r + 1) * rowH, c = D.catHr[k], a = [];
+    for (let i = 0; i < n; i++) { const x = from * 24 + i; a.push((c.pass[x] || 0) + (c.slow[x] || 0) + (c.stay[x] || 0)); }
+    const mx = Math.max(1, ...a), ref = REF.has(k);
+    let d = `M0 ${base}`; a.forEach((y, i) => d += ` L${X(i).toFixed(1)} ${(base - y / mx * (rowH - 10)).toFixed(1)}`); d += ` L${W} ${base} Z`;
+    const g = sv(v, 'g', {});
+    sv(g, 'path', { d, fill: ref ? '#BDB8AF' : WAVE[Math.round(r / Math.max(1, ks.length - 1) * (WAVE.length - 1))] });
+    sv(g, 'line', { x1: 0, x2: W, y1: base, y2: base, stroke: '#161616', 'stroke-width': .6 });
+    const pi = a.indexOf(mx); sv(g, 'circle', { cx: X(pi), cy: base - (rowH - 10), r: 2.8, fill: '#E2442F' });
+    const dd = from + Math.floor(pi / 24);
+    sv(g, 'text', { x: 4, y: base - rowH + 16, 'font-size': 12, 'font-weight': 700, fill: '#161616', stroke: '#F4F2EE', 'stroke-width': 3, 'paint-order': 'stroke' }, k + (ref ? '（参考）' : '') + '　ピーク ' + mdw(dd) + ' ' + (pi % 24) + '時台・' + fmt(mx));
+    // マウスを乗せると、その時間の数
+    const hit = sv(g, 'rect', { x: 0, y: base - rowH, width: W, height: rowH, fill: 'transparent' });
+    hit.addEventListener('mousemove', e => { const rc = v.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - rc.left) / rc.width * (n - 1)))); showTip(e, `<b>${k}</b><br>${mdw(from + Math.floor(i / 24))} ${i % 24}時台<br>${fmt(a[i])}`); });
+    hit.addEventListener('mouseleave', hideTip);
+  });
+  box.appendChild(v);
+}
+
+// 棟から棟への移動を、東西に並べた拠点の上下の弧で
+function tabArcs(p) {
+  head(p, '棟から棟へ', [...dtButtons(), lbl(' '), btn('1分未満を除く', S.skip1, () => { S.skip1 = !S.skip1; render(); })]);
+  p.appendChild(el('p', 'note', '期間中に、ある拠点から別の拠点へ移った人（同じ端末が60分以内に別の拠点で見えたもの。車・機器を除く）。拠点は<b>西（駅）→東（公園）</b>の実際の位置に並べ、<b>上の弧＝東向き、下の弧＝西向き</b>。線の太さが人数。数の表は「ノード間移動」タブ。'));
+  const ks = westEast(selNodes()), M = {};
+  for (const r of D.moves) {
+    if (r[0] < S.from || r[0] > S.to || !inDt(r[0]) || !S.sel.has(r[1]) || !S.sel.has(r[2])) continue;
+    const k = r[1] + '→' + r[2]; M[k] = (M[k] || 0) + (S.skip1 ? r[3] - r[4] : r[3]);
+  }
+  const list = Object.entries(M).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]), mx = list.length ? list[0][1] : 1;
+  const wrap = el('div', 'arcs'); p.appendChild(wrap);
+  const side = el('div', 'arcs-side'); wrap.appendChild(side);
+  const box = el('div', ''); wrap.appendChild(box);
+  side.innerHTML = '<table class="list"><tr><th>移動</th><th class="r">人</th></tr>' + list.slice(0, 12).map(([k, n]) => `<tr><td>${k.replace(/（[^）]*）/g, '').replace('→', ' → ')}</td><td class="r">${fmt(n)}</td></tr>`).join('') + '</table>';
+  if (ks.length < 2) { box.innerHTML = '<div class="empty">拠点を2つ以上選んでください</div>'; return; }
+  const W = 940, H = 320, mid = 160, x0 = 50, x1 = W - 50, v = svgEl(W, H);
+  const lng = ks.map(k => D.locs[k][1]), lo = Math.min(...lng), hi = Math.max(...lng);
+  const X = k => x0 + (D.locs[k][1] - lo) / ((hi - lo) || 1) * (x1 - x0);
+  sv(v, 'text', { x: 0, y: 14, 'font-size': 11, fill: '#77736C' }, '東向き（駅 → 公園の方へ）');
+  sv(v, 'text', { x: 0, y: H - 4, 'font-size': 11, fill: '#77736C' }, '西向き（駅の方へ）');
+  sv(v, 'line', { x1: 0, x2: W, y1: mid, y2: mid, stroke: '#161616' });
+  list.slice().reverse().forEach(([k, n]) => {
+    const [a, b] = k.split('→'), xa = X(a), xb = X(b), east = xb > xa, h = Math.min(140, Math.abs(xb - xa) * .6);
+    const path = sv(v, 'path', { d: `M${xa} ${mid} Q${(xa + xb) / 2} ${east ? mid - h * 1.3 : mid + h * 1.3} ${xb} ${mid}`, fill: 'none', stroke: east ? '#1F4E5F' : '#6F98A8', 'stroke-width': Math.max(.8, n / mx * 16), 'stroke-linecap': 'round', opacity: .85 });
+    path.addEventListener('mousemove', e => showTip(e, `<b>${a} → ${b}</b><br>${fmt(n)}人`)); path.addEventListener('mouseleave', hideTip);
+  });
+  ks.forEach(k => { sv(v, 'circle', { cx: X(k), cy: mid, r: 5, fill: '#161616' }); sv(v, 'text', { x: X(k), y: mid - 10, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#161616', stroke: '#F4F2EE', 'stroke-width': 4, 'paint-order': 'stroke' }, k.replace(/（.*）$/, '')); });
+  box.appendChild(v);
+}
+
 function render() {
-  renderControls(); renderKpis();
+  renderControls(); renderLead(); renderStrip(); renderKpis();
   const p = $('pane'); p.innerHTML = ''; hideTip();
   if (MAP_FRAME) MAP_FRAME.style.display = TABS[S.tab] === '地図' ? '' : 'none';
   if (TABS[S.tab] === 'よくある質問') return tabFaq(p);
   if (TABS[S.tab] === '店のイベント') return tabShopEv(p);
   if (!selNodes().length) { p.innerHTML = '<div class="empty">拠点を1つ以上選んでください</div>'; return; }
-  [tabDaily, tabReport, tabSeries, tabStay, tabHeat, tabRoam, tabMoves, tabCheck, tabBubble, tabMap, tabShopEv, tabFaq][S.tab](p);
+  [tabDaily, tabReport, tabSeries, tabStay, tabHeat, tabRoam, tabMoves, tabCheck, tabBubble, tabMap, tabShopEv, tabWaves, tabArcs, tabFaq][S.tab](p);
 }
 boot();

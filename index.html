@@ -6,23 +6,24 @@
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>水上ビル 人流ダッシュボード</title>
-<link rel="stylesheet" href="style.css?v=202612141530">
+<link rel="stylesheet" href="style.css?v=202612151100">
 </head>
 <body>
 <header>
   <div>
-    <h1>水上ビル 人流ダッシュボード</h1>
+    <h1>水上ビル 人流ダッシュボード<small>MIZUNOUE FLOW ／ 合同会社ひとなみ舎</small></h1>
     <p id="updated">データを読み込み中…</p>
   </div>
   <div class="refresh"><button id="refresh" class="b" hidden>今すぐ更新</button><span id="refreshMsg"></span></div>
 </header>
 <main>
   <div class="card">
-    <div class="row"><span class="lbl">📅 期間</span><span id="quick" class="row"></span><input type="date" id="from"> 〜 <input type="date" id="to"></div>
-    <div class="row"><span class="lbl">👥 人数</span><span id="agg" class="row"></span></div>
-    <div class="row"><span class="lbl">🗺 エリア</span><span id="areas" class="row"></span></div>
-    <div class="row"><span class="lbl">📍 拠点</span><span id="chips" class="row"></span></div>
+    <div class="row"><span class="lbl">期間</span><span id="quick" class="row"></span><input type="date" id="from"> 〜 <input type="date" id="to"></div>
+    <div class="row"><span class="lbl">人数</span><span id="agg" class="row"></span></div>
+    <div class="row"><span class="lbl">エリア</span><span id="areas" class="row"></span></div>
   </div>
+  <div class="lead" id="lead"></div>
+  <div class="strip" id="strip"></div>
   <div class="kpis" id="kpis"></div>
   <div class="card">
     <div class="tabs" id="tabs"></div>
@@ -46,6 +47,6 @@
 </main>
 <div id="tip"></div>
 <script>window.DATA_URL = "https://script.google.com/macros/s/AKfycbx4nESh7A8xd4FskeCZVSkH9LoDtsNoBYUSjjGRcZSAztkteO1bCPXQ5sRDKQDhh2Y/exec";</script>
-<script src="app.js?v=202612141530"></script>
+<script src="app.js?v=202612151100"></script>
 </body>
 </html>
