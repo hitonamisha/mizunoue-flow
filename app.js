@@ -14,7 +14,7 @@ const CATS = [
   { k: 'car', name: '車', desc: 'A・B・D棟（中継で送る拠点）で1秒以下', color: '#d1d5db' },
 ];
 const WD = '日月火水木金土';
-const TABS = ['日別トレンド', '日報', '時系列', '滞在の内訳', 'ヒートマップ', '回遊', 'ノード間移動', '機器チェック', '拠点マップ', '地図', 'よくある質問'];
+const TABS = ['日別トレンド', '日報', '時系列', '滞在の内訳', 'ヒートマップ', '回遊', 'ノード間移動', '機器チェック', '拠点マップ', '地図', '店のイベント', 'よくある質問'];
 
 let D, NDAY, HOL, EV, NODES, DAY, BASE, AREAS, REF, MAIN, ROT;
 // 推定台数＝識別子の数 − 滞在時間の合計（分）÷ R。R＝識別子が変わる平均の間隔（分）
@@ -724,6 +724,117 @@ function tabBubble(p) {
   }).catch(() => { box.innerHTML = '<div class="err">地図の部品を読み込めませんでした</div>'; });
 }
 
+// ---------------------------------------------------------------- 店のイベント（店のInstagramから拾ったイベントを、店の場所に吹き出しで出す。2026-12-14 試作）
+// データは GAS の shopMap_()：shops＝店名→[棟, 区画, 業種, 緯度, 経度]、ev＝今日の7日前〜14日先にかかるイベント
+const SE_BLD = ['D棟', 'C棟', 'B棟', 'A棟'];
+const SE_C = { 'D棟': 137.385885, 'C棟': 137.386880, 'B棟': 137.387628, 'A棟': 137.389253 };   // 棟の中心＝BLEの拠点の経度
+const SE_BOX = { lat: [34.7612, 34.7625], lng: [137.3835, 137.3905] };                        // 水上ビルの周り（大きくずれた座標は地図に出さない）
+const seAdd = (s, n) => new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const seDow = s => new Date(s + 'T00:00:00Z').getUTCDay();
+const seLabel = s => (+s.slice(5, 7)) + '/' + (+s.slice(8, 10)) + '(' + WD[seDow(s)] + ')';
+function tabShopEv(p) {
+  const M = (D.ctx || {}).shopMap;
+  if (!M) { head(p, '店のイベント', []); p.appendChild(el('div', 'empty', '店のイベントは次の集計から載ります')); return; }
+  const today = D.generated.slice(0, 10), lo = seAdd(today, -7), hi = seAdd(today, 14);
+  if (!S.seDay || S.seDay < lo || S.seDay > hi) S.seDay = today;
+  if (!S.seView) S.seView = 'plan';
+  const day = S.seDay, go = d => { S.seDay = d < lo ? lo : d > hi ? hi : d; S.seSel = null; render(); };
+  const sat = seAdd(today, (6 - seDow(today) + 7) % 7), sun = seAdd(today, (7 - seDow(today)) % 7);
+  head(p, '店のイベント　' + seLabel(day) + (day === today ? '（今日）' : ''), [
+    btn('◀', false, () => go(seAdd(day, -1))), btn('▶', false, () => go(seAdd(day, 1))),
+    btn('今日', day === today, () => go(today)), btn('明日', day === seAdd(today, 1), () => go(seAdd(today, 1))),
+    btn('土曜', day === sat, () => go(sat)), btn('日曜', day === sun, () => go(sun)),
+    lbl(' 表示:'), btn('見取り図', S.seView === 'plan', () => { S.seView = 'plan'; render(); }), btn('地図', S.seView === 'map', () => { S.seView = 'map'; render(); })]);
+
+  const shop = n => { const s = M.shops[n]; return s && { b: s[0], k: s[1], cat: s[2], lat: s[3], lng: s[4] }; };
+  const inBox = s => s && SE_BLD.includes(s.b) && s.lat > SE_BOX.lat[0] && s.lat < SE_BOX.lat[1] && s.lng > SE_BOX.lng[0] && s.lng < SE_BOX.lng[1];
+  const isOffE = e => e.kind === '臨時休業' || e.open === '休業', isShort = e => e.open === '短縮';
+  const time = e => e.t1 ? e.t1 + '〜' + (e.t2 || '') : '';
+  const evs = M.ev.filter(e => e.d <= day && day <= e.e);
+  const inside = evs.filter(e => !e.out && inBox(shop(e.shop))), outside = evs.filter(e => !inside.includes(e));
+  const by = {}; inside.forEach(e => (by[e.shop] = by[e.shop] || []).push(e));
+  const names = Object.keys(by).sort((a, b) => shop(a).lng - shop(b).lng);
+  const off = names.filter(n => by[n].some(isOffE)), short = names.filter(n => !off.includes(n) && by[n].some(isShort));
+  if (S.seSel && !by[S.seSel]) S.seSel = null;
+
+  p.appendChild(el('div', 'se-figs', [['se-r', inside.filter(e => !isOffE(e)).length, 'ビルの中のイベント'], ['', off.length, 'お休みの店'], ['', short.length, '時短の店'], ['', outside.length, 'ビルの外・ほかの場所']]
+    .map(([c, n, t]) => `<div class="${c}"><b>${n}</b><span>${t}</span></div>`).join('')));
+  p.appendChild(el('p', 'note', '店のInstagramから拾ったイベントを、店の場所に吹き出しで出しています（' + seLabel(lo) + '〜' + seLabel(hi) + 'の分）。吹き出しを押すと下の一覧の詳しい内容に移ります。' +
+    (S.seView === 'plan' ? '見取り図の店の位置は、棟ごとにGoogleマップの座標の東西の順で並べたおおよその位置です。' : '店の点はGoogleマップの座標の位置です。') +
+    '同じ店の似た投稿は1件にまとめ、電話番号・メールは伏せています。<b>まだ公開前の試作です。</b>'));
+  const pick = n => { S.seSel = S.seSel === n ? null : n; render(); const c = document.getElementById('se-card-' + names.indexOf(n)); if (S.seSel && c) c.scrollIntoView({ block: 'nearest' }); };
+  const callout = n => { const ev = by[n], first = ev.find(e => !isOffE(e)) || ev[0];
+    return { head: off.includes(n) ? 'お休み' : short.includes(n) ? '時短' : (time(first) || first.kind || ''), title: first.title || '', more: ev.length > 1 ? '　ほか' + (ev.length - 1) + '件' : '' }; };
+
+  if (S.seView === 'plan') {
+    // 見取り図：西（豊橋駅・D棟）→ 東（A棟・豊橋公園）。店は棟の区間の中に経度の順で並べる（Googleの座標は棟をまたいでずれるため）
+    const W = 1200, H = 430, MID = 215, BH = 70, cx = SE_BLD.map(b => SE_C[b]);
+    const L0 = cx[0] - (cx[1] - cx[0]) / 2, R0 = cx[3] + (cx[3] - cx[2]) / 2, X = g => 100 + (g - L0) / (R0 - L0) * (W - 130);
+    const seg = {}; SE_BLD.forEach((b, i) => { seg[b] = [X(i ? (cx[i - 1] + cx[i]) / 2 : L0) + 6, X(i < 3 ? (cx[i] + cx[i + 1]) / 2 : R0) - 6]; });
+    const pts = Object.keys(M.shops).filter(n => inBox(shop(n))), pos = {};
+    SE_BLD.forEach(b => { const l = pts.filter(n => shop(n).b === b).sort((x, y) => shop(x).lng - shop(y).lng || shop(x).k.localeCompare(shop(y).k));
+      l.forEach((n, i) => { pos[n] = [seg[b][0] + 14 + (i + .5) / l.length * (seg[b][1] - seg[b][0] - 28), MID + (i % 2 ? 14 : -14)]; }); });
+    let h = '';
+    SE_BLD.forEach(b => { const [a, z] = seg[b];
+      h += `<rect x="${a}" y="${MID - BH / 2}" width="${z - a}" height="${BH}" rx="6" fill="#e5e7eb" stroke="#d1d5db"/><text x="${a + 10}" y="${MID - BH / 2 + 22}" font-size="18" font-weight="700" fill="#9ca3af">${b}</text>`; });
+    h += `<rect x="8" y="${MID - BH / 2}" width="78" height="${BH}" rx="6" fill="none" stroke="#6b7280" stroke-dasharray="4 3"/><text x="47" y="${MID + 6}" text-anchor="middle" font-size="15" font-weight="700" fill="#1f2937">豊橋駅</text>`;
+    pts.forEach(n => { const has = !!by[n], c = off.includes(n) ? '#9ca3af' : has ? '#dc2626' : '#6b7280';
+      h += `<circle cx="${pos[n][0]}" cy="${pos[n][1]}" r="${has ? 6 : 3}" fill="${c}" opacity="${has ? 1 : .45}"><title>${esc(n)}</title></circle>`; });
+    // 吹き出し：上下2段ずつのレーンに、重ならないよう左から置く
+    const CW = 200, CH = 58, lanes = [[30, -1e9], [MID + BH / 2 + 104, -1e9], [104, -1e9], [MID + BH / 2 + 30, -1e9]];
+    names.forEach(n => {
+      const x = pos[n][0], y = pos[n][1]; let bx = Math.max(8, Math.min(W - CW - 8, x - CW / 2));
+      let ln = lanes.find(l => bx >= l[1] + 8); if (!ln) { ln = lanes.reduce((a, b) => a[1] < b[1] ? a : b); bx = Math.min(W - CW - 8, ln[1] + 8); }
+      ln[1] = bx + CW;
+      const ly = ln[0] < MID ? ln[0] + CH : ln[0], co = callout(n), col = off.includes(n) ? '#9ca3af' : '#dc2626', on = S.seSel === n;
+      const t = co.title.length > 14 ? co.title.slice(0, 13) + '…' : co.title;
+      // 1行目（店名＋見出し）が枠に収まるように、文字幅をざっくり見積もって見出しを詰める
+      const wd = (str, z) => [...str].reduce((a, c) => a + (c.charCodeAt(0) < 256 ? z * .58 : z), 0);
+      const nm = n.length > 11 ? n.slice(0, 10) + '…' : n; let hd = ' ' + co.head;
+      while (hd.length > 1 && wd(nm, 15) + wd(hd, 12) > CW - 22) hd = hd.slice(0, -2) + '…';
+      h += `<g class="se-co" data-i="${names.indexOf(n)}" tabindex="0" role="button" style="cursor:pointer"><title>${esc(n + '：' + co.title)}</title>` +
+        `<line x1="${x}" y1="${y}" x2="${Math.max(bx + 14, Math.min(bx + CW - 14, x))}" y2="${ly}" stroke="${col}" stroke-width="2"/>` +
+        `<rect x="${bx}" y="${ln[0]}" width="${CW}" height="${CH}" rx="10" fill="${on ? col : '#fff'}" stroke="${col}" stroke-width="2"/>` +
+        `<text x="${bx + 12}" y="${ln[0] + 23}" font-size="15" font-weight="700" fill="${on ? '#fff' : '#1f2937'}">${esc(nm)}<tspan font-size="12" fill="${on ? '#fff' : col}">${esc(hd)}</tspan></text>` +
+        `<text x="${bx + 12}" y="${ln[0] + 44}" font-size="13" fill="${on ? '#fff' : '#6b7280'}">${esc(t + co.more)}</text></g>`;
+    });
+    const sc = el('div', 'scroll se-plan', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="水上ビルの見取り図と、イベントのある店の吹き出し">${h}</svg>`);
+    p.appendChild(sc);
+    p.appendChild(el('div', 'se-mapnote', '<span>← 西（豊橋駅・D棟）</span><span>東（A棟・豊橋公園）→</span>'));
+    sc.querySelectorAll('g.se-co').forEach(g => { const n = names[+g.dataset.i]; g.onclick = () => pick(n); g.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(n); } }; });
+  } else {
+    const box = el('div', 'bubblemap'); p.appendChild(box);
+    loadLeaflet().then(() => {
+      if (!box.isConnected) return;
+      const L = window.L, map = L.map(box, { scrollWheelZoom: false });
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'bm-tiles', attribution: '© OpenStreetMap contributors' }).addTo(map);
+      if (S.seMapView) map.setView(S.seMapView[0], S.seMapView[1]); else map.fitBounds([[34.7615, 137.3830], [34.7625, 137.3915]], { padding: [110, 30] });
+      map.on('moveend', () => { S.seMapView = [map.getCenter(), map.getZoom()]; });
+      Object.keys(M.shops).filter(n => inBox(shop(n)) && !by[n]).forEach(n => L.circleMarker([shop(n).lat, shop(n).lng], { radius: 3, weight: 0, fillOpacity: .5, fillColor: '#6b7280' }).bindTooltip(esc(n)).addTo(map));
+      names.forEach((n, i) => {
+        const s = shop(n), co = callout(n), isO = off.includes(n), t = co.title.length > 16 ? co.title.slice(0, 15) + '…' : co.title;
+        const mk = L.circleMarker([s.lat, s.lng], { radius: 7, color: '#fff', weight: 2, fillColor: isO ? '#9ca3af' : '#dc2626', fillOpacity: 1 }).addTo(map);
+        mk.bindTooltip(`<b>${esc(n)}</b><i>${esc(co.head)}</i><br>${esc(t + co.more)}`, { permanent: true, interactive: true,
+          direction: i % 2 ? 'bottom' : 'top', offset: [0, i % 2 ? 8 : -8], className: 'se-tt' + (isO ? ' off' : '') + (S.seSel === n ? ' on' : '') });
+        mk.on('click', () => pick(n)); mk.getTooltip().on('click', () => pick(n));
+      });
+    }).catch(() => { box.innerHTML = '<div class="err">地図の部品を読み込めませんでした</div>'; });
+  }
+
+  const evHtml = e => {
+    const tags = (isOffE(e) ? '<span class="se-tag off">お休み</span>' : '') + (isShort(e) ? '<span class="se-tag short">時短</span>' : '') + (e.kind ? `<span class="se-tag">${esc(e.kind)}</span>` : '');
+    const meta = [time(e), e.d === e.e ? '' : seLabel(e.d) + '〜' + seLabel(e.e), e.venue].filter(Boolean).map(esc).join('　');
+    const links = e.urls.filter(u => /^https:\/\/www\.instagram\.com\//.test(u)).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">投稿${e.urls.length > 1 ? i + 1 : ''}</a>`).join('　');
+    return `<div class="se-ev"><div>${tags}<b>${esc(e.title)}</b></div>${meta ? `<div class="note">${meta}</div>` : ''}${e.sum ? `<p>${esc(e.sum)}</p>` : ''}${links ? `<div class="note">${links}</div>` : ''}</div>`;
+  };
+  const sec = (title, html) => { const s = el('div', 'rep-sec'); s.appendChild(el('b', null, title)); s.appendChild(el('div', 'se-grid', html)); p.appendChild(s); };
+  sec('ビルの中のイベント', names.length ? names.slice().reverse().map(n => { const s = shop(n);
+    return `<div class="se-card${S.seSel === n ? ' on' : ''}" id="se-card-${names.indexOf(n)}"><div class="note">${esc(s.b + '・' + s.k + '・' + s.cat)}</div><h4>${esc(n)}</h4>${by[n].map(evHtml).join('')}</div>`; }).join('')
+    : '<p class="note">この日のイベントは見つかりませんでした。</p>');
+  sec('ビルの外への出店・地図に位置がない店', outside.length ? outside.map(e =>
+    `<div class="se-card"><div class="note">${e.out ? 'ビルの外へ出店' : '地図に位置がない店'}</div><h4>${esc(e.shop)}</h4>${evHtml(e)}</div>`).join('') : '<p class="note">この日はありません。</p>');
+}
+
 // ---------------------------------------------------------------- 地図（Visitor Flow Intelligence を埋め込む）
 // 開いたときだけ読み込み、画面の再描画では作り直さない（地図が毎回読み直しにならないように）
 const MAP_URL = 'https://takashi440.github.io/mizunoue-data-center/';
@@ -795,7 +906,8 @@ function render() {
   const p = $('pane'); p.innerHTML = ''; hideTip();
   if (MAP_FRAME) MAP_FRAME.style.display = TABS[S.tab] === '地図' ? '' : 'none';
   if (TABS[S.tab] === 'よくある質問') return tabFaq(p);
+  if (TABS[S.tab] === '店のイベント') return tabShopEv(p);
   if (!selNodes().length) { p.innerHTML = '<div class="empty">拠点を1つ以上選んでください</div>'; return; }
-  [tabDaily, tabReport, tabSeries, tabStay, tabHeat, tabRoam, tabMoves, tabCheck, tabBubble, tabMap, tabFaq][S.tab](p);
+  [tabDaily, tabReport, tabSeries, tabStay, tabHeat, tabRoam, tabMoves, tabCheck, tabBubble, tabMap, tabShopEv, tabFaq][S.tab](p);
 }
 boot();
