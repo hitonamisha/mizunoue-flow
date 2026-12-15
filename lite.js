@@ -63,8 +63,8 @@ function kpis() {
   const on = ds.filter(d => normal(d) && !isOff(d)).map(d => est(d)), off = ds.filter(d => normal(d) && isOff(d)).map(d => est(d));
   const locs = MAIN.length, m0 = Object.keys(D.monthly || {}).sort()[0], since = m0 ? (+m0.slice(0, 4)) + '年' + (+m0.slice(5)) + '月' : md(0);
   const cards = [
-    ['昨日の来た人', est(TO) != null ? fmt(est(TO)) + '人' : '-', mdw(TO) + (evName(TO) ? '・' + evName(TO) : '')],
-    ['平日の1日平均', fmt(mean(on) || 0) + '人', '土日祝は ' + fmt(mean(off) || 0) + '人（どちらもイベントの日を除く）'],
+    ['昨日の検知数', est(TO) != null ? fmt(est(TO)) : '-', mdw(TO) + (evName(TO) ? '・' + evName(TO) : '')],
+    ['平日の1日平均', fmt(mean(on) || 0), '土日祝は ' + fmt(mean(off) || 0) + '（どちらもイベントの日を除く・補正後）'],
     ['計測している地点', locs + 'か所', since + 'から毎日自動で計測'],
   ];
   $('kpis').innerHTML = cards.map(([t, v, s]) => `<div class="kpi"><div class="t">${t}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
@@ -101,7 +101,7 @@ function line(box, { n, series, label, hover, bands, H = 260, every }) {
   cv.onmousemove = e => {
     const r = cv.getBoundingClientRect(), i = Math.round((e.clientX - r.left - L) / pw * (n - 1));
     if (i < 0 || i >= n) return hideTip();
-    showTip(e, '<b>' + hover(i) + '</b><br>' + series.map(s => `<span style="color:${s.color}">●</span> ${s.name}: ${s.vals[i] == null ? 'データなし' : fmt(s.vals[i]) + '人'}`).join('<br>'));
+    showTip(e, '<b>' + hover(i) + '</b><br>' + series.map(s => `<span style="color:${s.color}">●</span> ${s.name}: ${s.vals[i] == null ? 'データなし' : fmt(s.vals[i])}`).join('<br>'));
   };
   cv.onmouseleave = hideTip;
 }
@@ -109,19 +109,19 @@ function line(box, { n, series, label, hover, bands, H = 260, every }) {
 // ---------------------------------------------------------------- 日ごとの推移
 function trend() {
   const p = $('trend'); p.innerHTML = '';
-  p.appendChild(el('h2', null, '日ごとの来た人（直近4週間）'));
-  p.appendChild(el('p', 'note', '1日に商店街とその周辺に来た人の推定。薄いグレー＝土日祝、薄い朱＝朝市・まつりなどイベントの日。'));
+  p.appendChild(el('h2', null, '日ごとの検知数（直近4週間）'));
+  p.appendChild(el('p', 'note', '1日の商店街とその周辺の検知数（補正後）。薄いグレー＝土日祝、薄い朱＝朝市・まつりなどイベントの日。'));
   const ds = days(), box = el('div'); p.appendChild(box);
   const bands = ds.map((d, i) => evName(d) ? { i, color: 'rgba(226,68,47,.12)' } : isOff(d) ? { i, color: 'rgba(22,22,22,.06)' } : null).filter(Boolean);
-  line(box, { n: ds.length, series: [{ name: '来た人', color: C_MAIN, vals: ds.map(d => est(d)) }], label: i => md(ds[i]), hover: i => mdw(ds[i]) + (evName(ds[i]) ? ' ' + evName(ds[i]) : ''), bands });
+  line(box, { n: ds.length, series: [{ name: '検知数', color: C_MAIN, vals: ds.map(d => est(d)) }], label: i => md(ds[i]), hover: i => mdw(ds[i]) + (evName(ds[i]) ? ' ' + evName(ds[i]) : ''), bands });
 }
 
 // ---------------------------------------------------------------- 時間帯の山
 function hourly(ds) { return Array.from({ length: 24 }, (_, h) => { const v = ds.map(d => est(d, h, h + 1)).filter(x => x != null); return v.length ? mean(v) : null; }); }
 function hours() {
   const p = $('hours'); p.innerHTML = '';
-  p.appendChild(el('h2', null, '時間帯ごとの人の多さ'));
-  p.appendChild(el('p', 'note', '1時間あたりの来た人の平均（直近4週間・イベントの日を除く）。'));
+  p.appendChild(el('h2', null, '時間帯ごとの検知数'));
+  p.appendChild(el('p', 'note', '1時間あたりの検知数の平均（補正後・直近4週間・イベントの日を除く）。'));
   const ds = days().filter(normal), box = el('div'); p.appendChild(box);
   const H0 = 6, H1 = 23, sl = a => a.slice(H0, H1);
   line(box, { n: H1 - H0, H: 240, every: 3, series: [
@@ -134,7 +134,7 @@ function hours() {
 function events() {
   const p = $('events'); p.innerHTML = '';
   p.appendChild(el('h2', null, 'イベントの日は普段の何倍か'));
-  p.appendChild(el('p', 'note', '10〜16時の来た人を、前後6週間の普段の同じ種類の日（平日か土日祝か・イベントの日を除く）の中央値と比べたもの。'));
+  p.appendChild(el('p', 'note', '10〜16時の検知数を、前後6週間の普段の同じ種類の日（平日か土日祝か・イベントの日を除く）の中央値と比べたもの。'));
   const rows = [];
   for (let d = 0; d < NDAY - 1; d++) {
     if (!evName(d) || est(d, 10, 16) == null) continue;
@@ -143,7 +143,7 @@ function events() {
   }
   if (!rows.length) { p.appendChild(el('div', 'empty', 'この期間にイベントの日はありません')); return; }
   let h = '<table class="list"><tr><th>日</th><th>内容</th><th class="r">10〜16時</th><th class="r">普段</th><th class="r">倍率</th></tr>';
-  for (const r of rows.slice(-6).reverse()) h += `<tr><td>${mdw(r.d)}</td><td>${evName(r.d)}</td><td class="r">${fmt(r.v)}人</td><td class="r">${fmt(r.base)}人</td><td class="r ratio">${(r.v / r.base).toFixed(1)}倍</td></tr>`;
+  for (const r of rows.slice(-6).reverse()) h += `<tr><td>${mdw(r.d)}</td><td>${evName(r.d)}</td><td class="r">${fmt(r.v)}</td><td class="r">${fmt(r.base)}</td><td class="r ratio">${(r.v / r.base).toFixed(1)}倍</td></tr>`;
   p.insertAdjacentHTML('beforeend', h + '</table>');
 }
 
@@ -160,7 +160,7 @@ function loadLeaflet() {
 function map() {
   const p = $('map'); p.innerHTML = '';
   p.appendChild(el('h2', null, '計測している場所'));
-  p.appendChild(el('p', 'note', '円の大きさ＝その地点で見えた来た人の1日平均（直近4週間）。地点ごとに数えているので、2か所を通った人は両方に入ります。'));
+  p.appendChild(el('p', 'note', '円の大きさ＝その地点の検知数（補正後）の1日平均（直近4週間）。地点ごとに数えているので、2か所で検知された端末は両方に入ります。'));
   const L0 = D.locs || {}, nodes = MAIN.filter(k => L0[k]);
   if (!nodes.length) { p.appendChild(el('div', 'empty', '地点の位置データがありません')); return; }
   const box = el('div', 'litemap'); p.appendChild(box);
@@ -174,7 +174,7 @@ function map() {
     m.fitBounds(nodes.map(k => L0[k]), { padding: [50, 50], maxZoom: 18 });
     for (const k of nodes) {
       const name = LABEL[k] || k, r = 8 + 34 * Math.sqrt(val[k] / mx);
-      L.circleMarker(L0[k], { radius: r, color: '#F4F2EE', weight: 2, fillColor: COLORS[name] || '#3B6E80', fillOpacity: 0.78 }).bindTooltip(`<b>${name}</b><br>${fmt(val[k])}人/日`, { direction: 'top' }).addTo(m);
+      L.circleMarker(L0[k], { radius: r, color: '#F4F2EE', weight: 2, fillColor: COLORS[name] || '#3B6E80', fillOpacity: 0.78 }).bindTooltip(`<b>${name}</b><br>${fmt(val[k])}／日`, { direction: 'top' }).addTo(m);
       L.marker(L0[k], { icon: L.divIcon({ className: 'bm-label', html: `<span>${name}<br><b>${fmt(val[k])}</b></span>`, iconSize: [0, 0] }), interactive: false }).addTo(m);
     }
   }).catch(() => { box.innerHTML = '<div class="err">地図を読み込めませんでした</div>'; });
@@ -192,9 +192,10 @@ function lead() {
   const hr = hourly(days().filter(normal)), ph = hr.indexOf(Math.max(...hr.filter(x => x != null)));
   const top = westEast(MAIN).sort((a, b) => nodeAvg(b, ds) - nodeAvg(a, ds))[0];
   const ratio = on && off ? off / on : null;
-  $('lead').innerHTML = `<h2 class="lead-h">直近4週間、水上ビルに来た人は1日平均<br>約<span class="lead-n">${fmt(all)}</span>人（推定）。` +
+  $('lead').innerHTML = `<h2 class="lead-h">直近4週間、水上ビルの検知数は1日平均<br>約<span class="lead-n">${fmt(all)}</span>（補正後）。` +
     (ratio ? `<br>土日祝は平日の<span class="lead-up">${ratio.toFixed(1)}倍</span>。` : '') + `</h2>` +
     `<dl class="lead-f"><dt>期間</dt><dd>${md(FROM)}〜${md(TO)}</dd>` +
+    `<dt>補正前の検知数</dt><dd>${fmt(mean(ds.map(d => (HR[d] || []).reduce((t, x) => t + x[0], 0))))}</dd>` +
     `<dt>いちばん多い地点</dt><dd>${LABEL[top] || top}</dd><dt>いちばん混む時間</dt><dd>${ph}時台</dd></dl>`;
 }
 function strip() {
@@ -211,7 +212,7 @@ function strip() {
   // この先：センサーを増やせば、同じ帯が公園の方へ延びる
   row.appendChild(el('div', 'strip-b strip-next', '<i></i><b>この先</b><span class="strip-p">地点を増やすと<br>帯が公園の方へ延びる</span>'));
   box.appendChild(row);
-  box.appendChild(el('div', 'strip-note', '西（駅側）から東へ、実際の位置の順。色が濃いほど人が多い ／ 数字＝その地点で見えた来た人（推定）の1日平均。地点ごとに数えているので、2か所を通った人は両方に入ります'));
+  box.appendChild(el('div', 'strip-note', '西（駅側）から東へ、実際の位置の順。色が濃いほど検知数が多い ／ 数字＝その地点の検知数（補正後）の1日平均。地点ごとに数えているので、2か所で検知された端末は両方に入ります'));
 }
 
 // ---------------------------------------------------------------- 人の波・地点から地点へ（2026-12-15）
@@ -221,7 +222,7 @@ function sv(p, tag, a, txt) { const e = document.createElementNS(SVGNS, tag); fo
 function waves() {
   const p = $('waves'); p.innerHTML = '';
   p.appendChild(el('h2', null, '人の波（直近7日間・1時間ごと）'));
-  p.appendChild(el('p', 'note', '地点ごとに、1時間ごとに見えた人の多さ。上から西（駅側）→東の順。各段の高さはその地点の7日間の最大を基準にしているので、<b>いつ混むか（形）</b>を比べる用。朱の点＝いちばん混んだ時間。薄い帯＝土日祝。'));
+  p.appendChild(el('p', 'note', '地点ごとに、1時間ごとの検知数。上から西（駅側）→東の順。各段の高さはその地点の7日間の最大を基準にしているので、<b>いつ混むか（形）</b>を比べる用。朱の点＝いちばん混んだ時間。薄い帯＝土日祝。'));
   const ks = westEast(MAIN), from = TO - 6, n = 7 * 24, box = el('div'); p.appendChild(box);
   const W = Math.max(640, box.clientWidth || 960), rowH = 54, top = 22, H = top + ks.length * rowH + 4, v = svgEl(W, H), X = i => i / (n - 1) * W;
   for (let j = 0; j < 7; j++) {
@@ -247,7 +248,7 @@ function waves() {
 function arcs() {
   const p = $('arcs'); p.innerHTML = '';
   p.appendChild(el('h2', null, '地点から地点への移動（直近4週間）'));
-  p.appendChild(el('p', 'note', '同じスマートフォンが60分以内に別の地点で見えたものを「移動」として数えています（1分未満は、隣の地点が同時に拾っただけのことが多いので除く）。<b>上の弧＝東向き（公園の方へ）、下の弧＝西向き（駅の方へ）</b>、線の太さ＝人数。'));
+  p.appendChild(el('p', 'note', '同じスマートフォンが60分以内に別の地点で見えたものを「移動」として数えています（1分未満は、隣の地点が同時に拾っただけのことが多いので除く）。<b>上の弧＝東向き（公園の方へ）、下の弧＝西向き（駅の方へ）</b>、線の太さ＝件数。'));
   const ks = westEast(MAIN).filter(k => D.locs && D.locs[k]), M = {};
   for (const r of D.moves || []) { if (r[0] < FROM || r[0] > TO || !ks.includes(r[1]) || !ks.includes(r[2])) continue; const k = r[1] + '→' + r[2]; M[k] = (M[k] || 0) + r[3] - r[4]; }
   const list = Object.entries(M).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]), mx = list.length ? list[0][1] : 1;
@@ -255,7 +256,7 @@ function arcs() {
   const wrap = el('div', 'arcs'); p.appendChild(wrap);
   const side = el('div'); wrap.appendChild(side);
   const nm = k => (LABEL[k] || k).replace(/（.*）$/, '');
-  side.innerHTML = '<table class="list"><tr><th>移動</th><th class="r">人（4週間）</th></tr>' + list.slice(0, 8).map(([k, n]) => { const [a, b] = k.split('→'); return `<tr><td>${nm(a)} → ${nm(b)}</td><td class="r">${fmt(n)}</td></tr>`; }).join('') + '</table>';
+  side.innerHTML = '<table class="list"><tr><th>移動</th><th class="r">件（4週間）</th></tr>' + list.slice(0, 8).map(([k, n]) => { const [a, b] = k.split('→'); return `<tr><td>${nm(a)} → ${nm(b)}</td><td class="r">${fmt(n)}</td></tr>`; }).join('') + '</table>';
   const box = el('div'); wrap.appendChild(box);
   const W = 760, H = 300, mid = 150, x0 = 50, x1 = W - 50, v = svgEl(W, H);
   const lng = ks.map(k => D.locs[k][1]), lo = Math.min(...lng), hi = Math.max(...lng), X = k => x0 + (D.locs[k][1] - lo) / ((hi - lo) || 1) * (x1 - x0);
@@ -265,7 +266,7 @@ function arcs() {
   list.slice().reverse().forEach(([k, n]) => {
     const [a, b] = k.split('→'), xa = X(a), xb = X(b), east = xb > xa, h = Math.min(130, Math.abs(xb - xa) * .6);
     const path = sv(v, 'path', { d: `M${xa} ${mid} Q${(xa + xb) / 2} ${east ? mid - h * 1.3 : mid + h * 1.3} ${xb} ${mid}`, fill: 'none', stroke: east ? '#1F4E5F' : '#6F98A8', 'stroke-width': Math.max(.8, n / mx * 14), 'stroke-linecap': 'round', opacity: .85 });
-    path.addEventListener('mousemove', e => showTip(e, `<b>${nm(a)} → ${nm(b)}</b><br>${fmt(n)}人（4週間）`)); path.addEventListener('mouseleave', hideTip);
+    path.addEventListener('mousemove', e => showTip(e, `<b>${nm(a)} → ${nm(b)}</b><br>${fmt(n)}件（4週間）`)); path.addEventListener('mouseleave', hideTip);
   });
   ks.forEach(k => { sv(v, 'circle', { cx: X(k), cy: mid, r: 5, fill: '#161616' }); sv(v, 'text', { x: X(k), y: mid - 10, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#161616', stroke: '#F4F2EE', 'stroke-width': 4, 'paint-order': 'stroke' }, nm(k)); });
   box.appendChild(v);
