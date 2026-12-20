@@ -10,12 +10,12 @@ const EXTRA = ['#8C6D5A', '#5C5852', '#7E8C5A', '#3B6E80'];
 const CATS = [
   { k: 'pass', name: '素通り', desc: '1分未満', color: '#A9C3CD' },
   { k: 'slow', name: 'ゆっくり', desc: '1〜5分', color: '#5E8FA0' },
-  { k: 'stay', name: '滞在', desc: '5〜16分（スマホは15分で識別子が変わるので、5分以上いた人）', color: '#1F4E5F' },
+  { k: 'stay', name: '滞在', desc: '5〜16分（多くのスマホは15分ほどまでに識別子を変えるため、「5分以上いた人」の意味）', color: '#1F4E5F' },
   { k: 'device', name: '機器', desc: '16分以上（識別子を変えない端末・店の機器など。人数に入れない）', color: '#D9B36A' },
-  { k: 'car', name: '車', desc: 'A・B・D棟で1回しか見えなかったもの（車・自転車・速歩きの人を含む）', color: '#D8D4CC' },
+  { k: 'car', name: '瞬間通過', desc: 'A・B・D棟で、その日その拠点で1回だけ検知された端末（車のほか、自転車や徒歩で通り過ぎた人の端末も含む）', color: '#D8D4CC' },
 ];
 const WD = '日月火水木金土';
-const TABS = ['日別トレンド', '日報', '時系列', '滞在の内訳', 'ヒートマップ', '回遊', 'ノード間移動', '機器チェック', '拠点マップ', '地図', '店のイベント', '人の波', '棟から棟へ', 'よくある質問'];
+const TABS = ['日別トレンド', '日報', '時系列', '滞在の内訳', 'ヒートマップ', '回遊', 'ノード間移動', '測定品質', '拠点マップ', '地図', '店のイベント', '人の波', '棟から棟へ', 'よくある質問'];
 
 let D, NDAY, HOL, EV, NODES, DAY, BASE, AREAS, REF, MAIN, ROT;
 // 検知数（補正後）＝識別子の数 − 滞在時間の合計（分）÷ R。R＝識別子が変わる平均の間隔（分）
@@ -105,7 +105,7 @@ function relabel() {
   const m = k => LABEL[k] || k;
   const keys = o => { if (!o) return o; const r = {}; for (const k in o) r[m(k)] = o[k]; return r; };
   D.nodes = D.nodes.map(m);
-  for (const f of ['slot30', 'catDay', 'catHr', 'nodeDur', 'locs']) D[f] = keys(D[f]);
+  for (const f of ['slot30', 'catDay', 'catHr', 'nodeDur', 'locs', 'lastObs', 'ops']) D[f] = keys(D[f]);
   if (D.ref) D.ref = D.ref.map(m);
   for (const a in D.areas || {}) D.areas[a] = D.areas[a].map(m);
   for (const r of D.roamNode || []) r[1] = m(r[1]);
@@ -115,7 +115,7 @@ function relabel() {
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, isNaN(v) ? a : v));
 
-// 日ごとの稼働率・日中・夜の値と、普段の値（機器チェック用）
+// 日ごとのデータ到着（30分枠）・日中・夜の値と、普段の値（機器チェック用）
 function prepDay() {
   DAY = {}; BASE = {};
   for (const k of NODES) {
@@ -282,7 +282,7 @@ function renderKpis() {
     ...(hasDur && est > 0 ? [['平均滞在（補正後）', (dur / 60 / est).toFixed(1) + '分', '1台あたり・識別子が約' + ROT.est + '分で変わる分を補正']] : []),
     ['立ち寄り率', pct(stay, pass + stay) + '%', '選んだ拠点で1分以上とどまった端末の割合'],
     ['寄り道回遊率', pct(rs, v) + '%', areaLabel() + 'の中で2か所以上・どこかで1分以上'],
-    ['稼働率', nodes.length ? Math.round(cov / (nodes.length * days.length * 48) * 100) + '%' : '-', '30分枠のうちデータが届いた割合'],
+    ['データ到着率', nodes.length ? Math.round(cov / (nodes.length * days.length * 48) * 100) + '%' : '-', '30分枠のうちデータが届いた割合（稼働率とは別。「測定品質」タブ）'],
   ];
   $('kpis').innerHTML = cards.map(([t, val, s]) => `<div class="kpi"><div class="t">${t}</div><div class="v">${val}</div><div class="s">${s}</div></div>`).join('');
 }
@@ -375,7 +375,7 @@ function tabSeries(p) {
   head(p, '時間帯別ユニーク端末数（30分ごと）', c);
   p.appendChild(el('p', 'note', (S.smooth ? `前後${S.win}時間の平均でならした値（データのない枠は0として計算）。` : '30分ごとの実数。データのない枠は線が途切れる。') +
     { count: '', avg: '各拠点の期間平均を100とした比率（150＝普段の1.5倍）。', max: '各拠点の期間中の最大を100とした比率（混む時間の形を比べる用。どこが多いかは「台数」で見る）。' }[S.unit] +
-    ' 車・機器を含む端末の生の数。' + BAND_NOTE));
+    ' 瞬間通過・機器を含む端末の生の数。' + BAND_NOTE));
   const a = S.from * 48, b = (S.to + 1) * 48, n = b - a, series = [];
   for (const k of selNodes()) {
     let v = D.slot30[k].slice(a, b);
@@ -398,7 +398,7 @@ function tabSeries(p) {
 // ---------------------------------------------------------------- 滞在の内訳
 function tabStay(p) {
   const cats = CATS.filter(c => S.showOther || ['pass', 'slow', 'stay'].includes(c.k));
-  head(p, '素通り・ゆっくり・滞在', [btn('検知数だけ', !S.showOther, () => { S.showOther = false; render(); }), btn('車・機器も', S.showOther, () => { S.showOther = true; render(); })]);
+  head(p, '素通り・ゆっくり・滞在', [btn('検知数だけ', !S.showOther, () => { S.showOther = false; render(); }), btn('瞬間通過・機器も', S.showOther, () => { S.showOther = true; render(); })]);
   const days = rangeDays(), nodes = selNodes(), hourly = days.length <= 3;
   p.appendChild(el('p', 'note', 'その日・その拠点で最初に見えてから最後に見えるまでの長さで分類。' + (hourly ? '3日以内なので1時間ごと（その時間にいた端末数）。' : '日ごと（その日に見えた端末数）。') + '選んだ拠点の合計（拠点をまたいだ人は拠点ごとに数える）。'));
   const box = el('div'); p.appendChild(box);
@@ -415,7 +415,7 @@ function tabStay(p) {
   head(sec, '拠点ごとの内訳（期間の合計）');
   const hasND = !!D.nodeDur;
   sec.appendChild(el('p', 'note', '横棒は、検知数（素通り＋ゆっくり＋滞在。補正前）を100%とした内訳。右は立ち寄り率（1分以上とどまった割合）。' + (hasND ? '補正後の検知数と平均滞在は、識別子が約' + ROT.est + '分で変わって同じ人を数え直す分を補正したもの（幅は' + ROT.lo + '〜' + ROT.hi + '分で計算）。' : '')));
-  let h = '<table class="list"><tr><th>拠点</th><th class="r">検知数（補正前）</th>' + (hasND ? '<th class="r">検知数（補正後）</th><th class="r">平均滞在</th>' : '') + '<th style="width:34%">内訳</th><th class="r">立ち寄り率</th><th class="r">車</th><th class="r">機器</th></tr>';
+  let h = '<table class="list"><tr><th>拠点</th><th class="r">検知数（補正前）</th>' + (hasND ? '<th class="r">検知数（補正後）</th><th class="r">平均滞在</th>' : '') + '<th style="width:34%">内訳</th><th class="r">立ち寄り率</th><th class="r">瞬間通過</th><th class="r">機器</th></tr>';
   for (const k of nodes) {
     const t = {}; for (const c of CATS) t[c.k] = days.reduce((a, d) => a + D.catDay[k][c.k][d], 0);
     const tot = t.pass + t.slow + t.stay;
@@ -448,7 +448,7 @@ function tabHeat(p) {
   }
   const val = acc.map((row, r) => row.map((v, h) => S.hmMetric === 'count' ? (cnt[r][h] ? v / cnt[r][h] : null) : (acc2[r][h] >= 20 ? v / acc2[r][h] * 100 : null)));
   const all = val.flat().filter(v => v != null), mx = Math.max(...all, 1), mn = S.hmMetric === 'stay' ? Math.min(...all) : 0;
-  p.appendChild(el('p', 'note', S.hmMetric === 'count' ? '1時間あたりの延べ端末数の平均（車・機器を含む）。色が濃いほど多い。祝日は「祝」の行にまとめた。' : 'その時間にいた人のうち、その拠点で1分以上いた人の割合。濃いほど「止まる」時間帯。人が少ない枠は空白。'));
+  p.appendChild(el('p', 'note', S.hmMetric === 'count' ? '1時間あたりの延べ端末数の平均（瞬間通過・機器を含む）。色が濃いほど多い。祝日は「祝」の行にまとめた。' : 'その時間にいた人のうち、その拠点で1分以上いた人の割合。濃いほど「止まる」時間帯。人が少ない枠は空白。'));
   let h = '<div class="scroll"><table class="grid"><tr><th></th>' + [...Array(24).keys()].map(x => `<th>${x}</th>`).join('') + '</tr>';
   ['月', '火', '水', '木', '金', '土', '日', '祝'].forEach((l, r) => {
     h += `<tr><th>${l}</th>` + val[r].map((v, hh) => v == null ? '<td style="background:#ECE9E3;min-width:34px"></td>' :
@@ -484,7 +484,7 @@ function monthlyTable(p) {
 }
 function tabDailyChart(p) {
   head(p, '日ごとの推移', [btn('折れ線', S.dayChart === 'line', () => { S.dayChart = 'line'; render(); }), btn('積み上げ', S.dayChart === 'stack', () => { S.dayChart = 'stack'; S.dayMode = 'people'; render(); }), lbl(' '), btn('10〜16時', S.dayMode === 'day', () => { S.dayMode = 'day'; render(); }), btn('一日中', S.dayMode === 'all', () => { S.dayMode = 'all'; render(); }), btn('夜0〜5時', S.dayMode === 'night', () => { S.dayMode = 'night'; render(); }), btn('検知数（分類後）', S.dayMode === 'people', () => { S.dayMode = 'people'; render(); })]);
-  p.appendChild(el('p', 'note', (S.dayMode === 'people' ? 'その日その拠点の検知数（素通り＋ゆっくり＋滞在。車・機器を除く）。' : S.dayMode === 'night' ? '夜0〜5時の30分あたりの平均端末数。置きっぱなしの機器や夜の人通りを見る用。' : '30分ごとのユニーク数を足したもの（同じ人が長くいると重ねて数える）。増減や段差を見る用。') + BAND_NOTE));
+  p.appendChild(el('p', 'note', (S.dayMode === 'people' ? 'その日その拠点の検知数（素通り＋ゆっくり＋滞在。瞬間通過・機器を除く）。' : S.dayMode === 'night' ? '夜0〜5時の30分あたりの平均端末数。置きっぱなしの機器や夜の人通りを見る用。' : '30分ごとのユニーク数を足したもの（同じ人が長くいると重ねて数える）。増減や段差を見る用。') + BAND_NOTE));
   const days = rangeDays(), n = days.length;
   const series = selNodes().map(k => ({ name: k, color: COLORS[k], vals: days.map(d => { const r = DAY[k][d]; if (S.dayMode === 'people') { const c = D.catDay[k]; const t = c.pass[d] + c.slow[d] + c.stay[d]; return t || null; } return r.cov === 0 ? null : S.dayMode === 'night' ? r.night : r[S.dayMode]; }) }));
   const box = el('div'); p.appendChild(box);
@@ -507,7 +507,7 @@ function tabDailyChart(p) {
 // ---------------------------------------------------------------- 回遊
 function tabRoam(p) {
   head(p, '何時に検知された端末が回遊するか（到着時間別）', dtButtons());
-  p.appendChild(el('p', 'note', 'その日最初に見えた時間ごとに、2か所以上で見えた人の割合。<b>通り抜け</b>＝どこにも1分以上いなかった人、<b>寄り道回遊</b>＝どこかで1分以上いた人。車・機器は除く。上の「エリア」で商店街（A・B・C棟）などを選ぶと、そのエリアの中だけで数え直す（今：<b>' + areaLabel() + '</b>）。'));
+  p.appendChild(el('p', 'note', 'その日最初に見えた時間ごとに、2か所以上で見えた人の割合。<b>通り抜け</b>＝どこにも1分以上いなかった人、<b>寄り道回遊</b>＝どこかで1分以上いた人。瞬間通過・機器は除く。上の「エリア」で商店街（A・B・C棟）などを選ぶと、そのエリアの中だけで数え直す（今：<b>' + areaLabel() + '</b>）。'));
   const hr = [...Array(24)].map(() => [0, 0, 0, 0, 0, 0]);
   const RR = roamRows();
   for (const r of RR) if (r[0] >= S.from && r[0] <= S.to && inDt(r[0])) for (let j = 2; j < 7; j++) hr[r[1]][j - 2] += r[j];
@@ -524,7 +524,7 @@ function tabRoam(p) {
   // 日ごと
   let sec = el('div', 'sec'); p.appendChild(sec);
   head(sec, '日ごとの回遊率');
-  sec.appendChild(el('p', 'note', '車・機器を除いた検知数（' + areaLabel() + '）のうちの割合。' + BAND_NOTE));
+  sec.appendChild(el('p', 'note', '瞬間通過・機器を除いた検知数（' + areaLabel() + '）のうちの割合。' + BAND_NOTE));
   const days = rangeDays(), byDay = {};
   for (const r of RR) { if (!byDay[r[0]]) byDay[r[0]] = [0, 0, 0, 0, 0]; for (let j = 2; j < 7; j++) byDay[r[0]][j - 2] += r[j]; }
   const g = f => days.map(d => { const x = byDay[d]; return x && x[0] >= 500 ? f(x) : null; });
@@ -551,7 +551,7 @@ function tabRoam(p) {
   // 組み合わせ
   sec = el('div', 'sec'); p.appendChild(sec);
   head(sec, 'どの拠点同士が一緒に回られているか');
-  sec.appendChild(el('p', 'note', '同じ日に両方の拠点で見えた人数（期間の合計、車・機器除く）。カッコ内は、どちらかで1分以上いた人。隣同士が多いのは自然なので、離れた拠点同士の数に注目。'));
+  sec.appendChild(el('p', 'note', '同じ日に両方の拠点で見えた人数（期間の合計、瞬間通過・機器除く）。カッコ内は、どちらかで1分以上いた人。隣同士が多いのは自然なので、離れた拠点同士の数に注目。'));
   const cv = {}, key = (a, b) => a < b ? a + '|' + b : b + '|' + a;
   for (const r of D.covisit) if (r[0] >= S.from && r[0] <= S.to && inDt(r[0])) { const kk = key(r[1], r[2]); if (!cv[kk]) cv[kk] = [0, 0]; cv[kk][0] += r[3]; cv[kk][1] += r[4]; }
   const nodes = selNodes(), mx = Math.max(1, ...Object.values(cv).map(x => x[0]));
@@ -571,7 +571,7 @@ function tabRoam(p) {
 // ---------------------------------------------------------------- ノード間移動
 function tabMoves(p) {
   head(p, 'ノード間移動', [...dtButtons(), lbl(' '), btn('1分未満を除く', S.skip1, () => { S.skip1 = !S.skip1; render(); })]);
-  p.appendChild(el('p', 'note', '同じ端末が60分以内に別の拠点で見えたら「移動」（車・機器除く）。<b>1分未満の移動</b>は、隣り合う拠点が同じ人を同時に拾っただけのことが多いので、初期状態では除いている。行＝出発、列＝到着。'));
+  p.appendChild(el('p', 'note', '同じ端末が60分以内に別の拠点で見えたら「移動」（瞬間通過・機器除く）。<b>1分未満の移動</b>は、隣り合う拠点が同じ人を同時に拾っただけのことが多いので、初期状態では除いている。行＝出発、列＝到着。'));
   const nodes = selNodes(), M = {};
   for (const r of D.moves) {
     if (r[0] < S.from || r[0] > S.to || !inDt(r[0])) continue;
@@ -604,10 +604,92 @@ function tabMoves(p) {
   sec.insertAdjacentHTML('beforeend', t + '</table>');
 }
 
+// ---------------------------------------------------------------- 測定品質（AMBER-20261221-0003、2026-12-21）
+// 「人が少ない」と「データが届いていない」を混ぜないための欄。検知ゼロや未着だけで停止・欠損とは言わない。
+// BEGIN quality-core（画面の部品を使わない。node でテストできる）
+// q = { day0: 期間の最初の日 'YYYY-MM-DD', slots: 期間の30分枠（null＝届いていない）, future: 今日のまだ来ていない枠の数,
+//       today: 期間に今日を含むか, generated: 集計した時刻, lastObs: 最終観測（GAS が出したもの。無ければ null）,
+//       ops: 稼働の記録（今は無い。子機・NODEの記録ができたら入れる）。形は
+//         { up: 枠ごとに true＝動いていたと確認・false＝止まっていたと確認・null＝記録なし,
+//           cloudLast: クラウドが最後に受け取った時刻, late: 60分以上遅れて届いた件数,
+//           childRows: 子機が記録した件数, gotRows: 重複を除いて回収した件数, complete: 回収が終わったと確認できたか } }
+function qualityOf(q) {
+  const NR = '記録なし';
+  const pad = n => String(n).padStart(2, '0');
+  const hm = s => pad(Math.floor(s / 2) % 24) + ':' + (s % 2 ? '30' : '00');
+  const dayOf = i => new Date(Date.parse(q.day0 + 'T00:00:00Z') + Math.floor(i / 48) * 864e5);
+  const slotLabel = i => { const d = dayOf(i), s = i % 48; return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + ' ' + hm(s) + '〜' + (s === 47 ? '24:00' : hm(s + 1)); };
+  const ops = q.ops || null, up = ops && Array.isArray(ops.up) ? ops.up : null;
+  const plan = Math.max(0, q.slots.length - (q.future || 0));   // 予定の枠（今日のまだ来ていない枠は除く）
+  let got = 0, last = -1, unknown = 0, zero = 0, loss = 0, upN = 0, upKnown = 0;
+  for (let i = 0; i < plan; i++) {
+    const u = up ? up[i] : null;
+    if (u === true) upN++;
+    if (u === true || u === false) upKnown++;
+    if (q.slots[i] != null) { got++; last = i; continue; }
+    if (u === true) zero++; else if (u === false) loss++; else unknown++;
+  }
+  const r = {};
+  const lo = q.lastObs && q.lastObs.slice(0, 10) >= q.day0 ? q.lastObs : null;
+  r.lastObs = q.today && lo ? lo.slice(5, 16).replace('-', '/') : last >= 0 ? slotLabel(last) + 'の枠' : '期間内になし';
+  r.cloud = ops && ops.cloudLast ? ops.cloudLast.slice(5, 16).replace('-', '/') : NR;
+  r.generated = q.generated ? q.generated.replace('T', ' ').slice(5, 16).replace('-', '/') : NR;
+  if (q.today) { r.status = '暫定'; r.statusWhy = '今日の分は集計の途中'; }
+  else if (ops && ops.complete === true) { r.status = '確定'; r.statusWhy = '回収が終わったことを確認'; }
+  else { r.status = '暫定'; r.statusWhy = ops ? '回収が終わったことを確認できていない' : '回収が終わったことを確かめる記録がない'; }
+  r.arrive = plan ? got + ' / ' + plan + '枠' : '予定の枠なし';
+  r.missing = plan - got;
+  r.missingWhy = !r.missing ? 'なし'
+    : up ? [unknown && '理由不明 ' + unknown + '枠', zero && '動いていて検知ゼロ ' + zero + '枠', loss && '止まっていた（確認済み）' + loss + '枠'].filter(Boolean).join('、')
+    : '理由を区別する記録なし';
+  r.late = ops && ops.late != null ? (ops.late ? ops.late.toLocaleString() + '件が60分以上遅れて届いた' : 'なし') : NR;
+  r.loss = up ? (loss ? Math.floor(loss / 2) + '時間' + (loss % 2 ? '30分' : '') + '（記録で確認）' : 'なし（記録で確認）') : NR;
+  r.uptime = !up ? '算出不可（子機の稼働記録がない）' : !plan ? '算出不可（予定の観測時間が0）'
+    : upKnown < plan ? '算出不可（稼働記録が欠けている）' : Math.round(upN / plan * 1000) / 10 + '%';
+  r.recovery = !ops || ops.childRows == null || ops.gotRows == null ? '算出不可（子機の記録件数がない）'
+    : !ops.childRows ? '算出不可（子機の記録件数が0）' : Math.round(ops.gotRows / ops.childRows * 1000) / 10 + '%';
+  return r;
+}
+// END quality-core
+
+// 期間・拠点ごとの入力を作る。D.lastObs（GAS）と D.ops（稼働の記録）は無ければ「記録なし」
+function qualityInput(k) {
+  const today = S.to === NDAY - 1, g = D.generated.slice(11, 16);
+  const nowSlot = Math.min(48, Math.floor((+g.slice(0, 2) * 60 + +g.slice(3, 5)) / 30) + 1);
+  let ops = null;
+  const o = D.ops && D.ops[k];
+  if (o) {   // 日ごとの記録を期間でまとめる。1日でも記録の無い日があれば、その項目は「記録なし」
+    const days = rangeDays().map(d => o[d]);
+    if (days.every(Boolean)) {
+      const sum = f => days.some(x => x[f] == null) ? null : days.reduce((a, x) => a + x[f], 0);
+      ops = { up: days.every(x => Array.isArray(x.up)) ? [].concat(...days.map(x => x.up)) : null, late: sum('late'), childRows: sum('childRows'), gotRows: sum('gotRows'),
+              complete: days.every(x => x.complete === true), cloudLast: days.map(x => x.cloudLast).filter(Boolean).sort().pop() || null };
+    }
+  }
+  return { day0: dayStr(S.from), slots: D.slot30[k].slice(S.from * 48, (S.to + 1) * 48), future: today ? 48 - nowSlot : 0, today,
+           generated: D.generated, lastObs: (D.lastObs || {})[k] || null, ops };
+}
+
+function renderQuality(p) {
+  head(p, '測定品質　' + rangeLabel());
+  p.appendChild(el('p', 'note', 'データの届き方を、人の数とは分けて見る欄です。30分枠にデータが無くても、人がいなかったのか、通信が遅れているのか、センサーが止まっていたのかは、記録が無いと区別できません。そのため、未着だけで「止まっていた」「欠けている」とは判断しません。'));
+  const box = el('div', 'qgrid'); p.appendChild(box);
+  for (const k of selNodes()) {
+    const r = qualityOf(qualityInput(k));
+    const rows = [['最終観測', r.lastObs], ['クラウド最終受信', r.cloud], ['集計更新', r.generated], ['データが届いた30分枠', r.arrive],
+      ['届いていない枠', r.missing ? r.missing + '枠（' + r.missingWhy + '）' : 'なし'], ['遅れて届いた分', r.late], ['確認できた欠損', r.loss], ['稼働率', r.uptime], ['回収率', r.recovery]];
+    box.insertAdjacentHTML('beforeend', `<div class="qc"><div class="qh"><b>${esc(k)}${REF.has(k) ? '<small>（参考）</small>' : ''}</b><span class="qs${r.status === '確定' ? ' fix' : ''}" title="${esc(r.statusWhy)}">${r.status}</span></div>` +
+      `<p class="qw">${esc(r.statusWhy)}</p><dl>` + rows.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('') + '</dl></div>');
+  }
+  p.appendChild(el('p', 'note', '<b>最終観測</b>＝センサーが最後に端末を検知した時刻（GASの記録が無いときは30分枠の単位）。<b>クラウド最終受信</b>＝クラウドがデータを最後に受け取った時刻。<b>集計更新</b>＝このページの数を計算した時刻。<b>暫定</b>＝今日の分や回収の途中で、あとから増えることがある。<b>確定</b>＝回収が終わったことを記録で確認できたときだけ。<b>稼働率</b>＝動いていたと確認できた時間÷予定の観測時間。<b>回収率</b>＝重複を除いて回収できた件数÷同じ期間・同じ拠点で子機が記録した件数。必要な記録が無いときは「記録なし」「算出不可」と出します。'));
+  const s = el('div', 'sec'); p.appendChild(s); return s;
+}
+
 // ---------------------------------------------------------------- 機器チェック
 function tabCheck(p) {
+  p = renderQuality(p);
   head(p, '拠点ごとのデータの届き方');
-  p.appendChild(el('p', 'note', '色＝その日の稼働率（30分枠のうちデータが届いた割合）。記号：▼ 10〜16時が普段の半分未満／▲ 普段の1.8倍超／☾ 夜0〜5時が普段の2倍超。普段＝同じ拠点の平日・休日別の中央値（イベント日を除く）。マウスを乗せると数字が出る。今日の分は途中なので低く出る。' +
+  p.appendChild(el('p', 'note', '色＝その日のデータ到着率（30分枠のうちデータが届いた割合）。記号：▼ 10〜16時が普段の半分未満／▲ 普段の1.8倍超／☾ 夜0〜5時が普段の2倍超。普段＝同じ拠点の平日・休日別の中央値（イベント日を除く）。マウスを乗せると数字が出る。今日の分は途中なので低く出る。' +
     '<span class="lg"><span style="background:#1F4E5F"></span>95%以上<span style="background:#6F98A8"></span>80%〜<span style="background:#D9B36A"></span>60%〜<span style="background:#E2442F"></span>60%未満<span style="background:#D8D4CC"></span>データなし</span>'));
   let h = '<div class="scroll"><table class="grid"><tr><th></th>';
   for (let d = S.from; d <= S.to; d++) { const dd = new Date(T0() + d * 864e5).getUTCDate(); h += `<th style="${isOff(d) ? 'color:#1F4E5F;' : ''}${evName(d) ? 'background:#F6DED8' : ''}">${dd === 1 || d === S.from ? md(d) : dd}</th>`; }
@@ -619,7 +701,7 @@ function tabCheck(p) {
       const bg = r.cov === 0 ? '#D8D4CC' : cv >= 0.95 ? '#1F4E5F' : cv >= 0.8 ? '#6F98A8' : cv >= 0.6 ? '#D9B36A' : '#E2442F';
       const sym = (f.includes('low') ? '▼' : '') + (f.includes('high') ? '▲' : '') + (f.includes('night') ? '☾' : '');
       const b = isOff(d) ? BASE[k].off : BASE[k].on;
-      h += `<td style="background:${bg};color:${cv >= 0.95 ? '#fff' : '#161616'}" title="${k} ${mdw(d)}${evName(d) ? ' ' + evName(d) : ''}&#10;稼働率 ${Math.round(cv * 100)}%&#10;10〜16時 ${fmt(r.day)}（普段 ${b == null ? '-' : fmt(b)}）&#10;夜0〜5時 ${r.night == null ? '-' : r.night.toFixed(1)}/30分（普段 ${BASE[k].night == null ? '-' : BASE[k].night.toFixed(1)}）">${sym}</td>`;
+      h += `<td style="background:${bg};color:${cv >= 0.95 ? '#fff' : '#161616'}" title="${k} ${mdw(d)}${evName(d) ? ' ' + evName(d) : ''}&#10;データ到着率 ${Math.round(cv * 100)}%&#10;10〜16時 ${fmt(r.day)}（普段 ${b == null ? '-' : fmt(b)}）&#10;夜0〜5時 ${r.night == null ? '-' : r.night.toFixed(1)}/30分（普段 ${BASE[k].night == null ? '-' : BASE[k].night.toFixed(1)}）">${sym}</td>`;
     }
     h += '</tr>';
   }
@@ -720,7 +802,7 @@ function tabReport(p) {
   // 拠点の表
   let t = '<div class="rep-sec"><b>拠点ごと</b><table class="list"><tr><th>拠点</th><th class="r">検知数</th><th class="r">' + cmpWord + 'の平均</th><th class="r">差</th><th class="r">立ち寄り率</th><th class="r">データ</th></tr>';
   for (const x of rows) t += `<tr><td><span class="dot" style="background:${COLORS[x.k]}"></span>${x.k}</td><td class="r">${fmt(x.v)}</td><td class="r">${x.b == null ? '-' : fmt(x.b)}</td><td class="r ${x.r == null ? '' : x.r >= 0 ? 'up' : 'down'}">${x.r == null ? '-' : sgn(x.r)}</td><td class="r">${pct(stay(x.k, d), x.v)}%</td><td class="r">${x.cov < 38 ? '⚠️ ' : ''}${Math.round(x.cov / 48 * 100)}%</td></tr>`;
-  html.push(t + '</table><p class="note">拠点ごとの「検知数」は素通り＋ゆっくり＋滞在（車・機器を除く）。拠点をまたぐ重複は除いていないので、合計は上の検知数より多くなります。全体で比べた日：' + (base.length ? base.map(mdw).join('、') : 'なし') + '（拠点ごとの平均は、その拠点のデータがそろった日で計算）</p></div>');
+  html.push(t + '</table><p class="note">拠点ごとの「検知数」は素通り＋ゆっくり＋滞在（瞬間通過・機器を除く）。拠点をまたぐ重複は除いていないので、合計は上の検知数より多くなります。全体で比べた日：' + (base.length ? base.map(mdw).join('、') : 'なし') + '（拠点ごとの平均は、その拠点のデータがそろった日で計算）</p></div>');
 
   // 朝の予報
   const pr = (C.pred || {})[d];
@@ -929,25 +1011,25 @@ const FAQ = [
     ['夜中や早朝にも数字があるのはなぜですか？', '<p>上の階の住まいや店に置いたままの端末も電波を出しているためです。人が少ない時間帯ほど、こうした端末の割合が大きくなります。「検知数（補正後）」では、こうした端末を数えすぎた分も補正しています。</p>'],
   ]],
   ['「検知数」の数え方', [
-    ['「検知数（補正後）」と「補正前の検知数」は何が違いますか？', '<p>スマホは、追跡されないように電波の識別子（名札のようなもの）を15分以内に変えます。そのため長くいる人は、途中で別の人として何回も数えられます。</p><ul><li><b>補正前の検知数</b>：見えた識別子をそのまま数えた数です。長くいる人がいるほど多めに出ます。</li><li><b>検知数（補正後）</b>：この数えすぎを差し引いた数です。</li></ul><p>直近のデータでは、識別子の数は推定の約1.3倍でした。</p>'],
+    ['「検知数（補正後）」と「補正前の検知数」は何が違いますか？', '<p>多くのスマホは、追跡されないように電波の識別子（名札のようなもの）を15分ほどまでに変えます。そのため長くいる人は、途中で別の人として何回も数えられます。</p><ul><li><b>補正前の検知数</b>：見えた識別子をそのまま数えた数です。長くいる人がいるほど多めに出ます。</li><li><b>検知数（補正後）</b>：この数えすぎを差し引いた数です。</li></ul><p>直近のデータでは、識別子の数は推定の約1.3倍でした。</p>'],
     ['推定はどう計算していますか？', '<p>「補正前の検知数 −（見えていた時間の合計 ÷ 13分）」です。</p><p>例：40分いた人の識別子は、13分ごとに変わって4つほどに分かれます。40 ÷ 13 ≒ 3 を引くと、約1人に戻ります。13分は、識別子が変わる間隔の平均として使っている値です（iPhoneは約15分、Androidは7〜15分）。</p>'],
-    ['推定に「幅」があるのはなぜですか？', '<p>識別子が変わる間隔は、端末の機種によって違うためです。Androidが多ければ11分、iPhoneが多ければ15分として計算し直した数を「幅」として出しています。来ている人の機種の割合は分からないので、本当の値はこの幅の中のどこかにあると考えてください。</p>'],
+    ['推定に「幅」があるのはなぜですか？', '<p>識別子が変わる間隔は、端末の機種によって違うためです。Androidが多ければ11分、iPhoneが多ければ15分として計算し直した数を「幅」として出しています。来ている人の機種の割合は分からないので、仮定を変えて計算した目安の幅です（実測と照らし合わせた幅ではありません）。</p>'],
     ['イベントで長く滞在する人が多い日は、数字が大きくなりすぎませんか？', '<p>補正前の検知数は大きくなります（15分ごとに同じ人を数え直すため）。検知数（補正後）は、滞在が長い分を差し引くので、数えすぎを抑えられます。イベントの日を比べるときは、推定の数を見てください。</p>'],
     ['「平均滞在（補正後）」はどう出していますか？', '<p>見えていた時間の合計を、検知数（補正後）で割っています。1つの識別子は15分までしか続きませんが、この計算なら15分を超える滞在も平均には反映されます。</p>'],
-    ['「1日平均」と「延べ」の違いは？ 1か月に来た実際の人数は出ますか？', '<ul><li><b>1日平均</b>：その日の検知数（同じ日の重複は除く）を、日数で平均した数です。</li><li><b>延べ</b>：毎日の人数を足した数です。毎日来る人は、来た日数分だけ数えられます。</li></ul><p>識別子が15分以内に変わるため、何日もまたいで同じ人を見分けることはできません。1か月に来た実際の人数は出せません。</p>'],
+    ['「1日平均」と「延べ」の違いは？ 1か月に来た実際の人数は出ますか？', '<ul><li><b>1日平均</b>：その日の検知数（同じ日の重複は除く）を、日数で平均した数です。</li><li><b>延べ</b>：毎日の人数を足した数です。毎日来る人は、来た日数分だけ数えられます。</li></ul><p>識別子が短い間隔で変わるため、何日もまたいで同じ人を見分けることはできません。1か月に来た実際の人数は出せません。</p>'],
   ]],
   ['区分', [
-    ['素通り・ゆっくり・滞在・機器・車の違いは？', '<p>その日、その拠点で最初に見えてから最後に見えるまでの長さで分けています。</p><table class="list faqt"><tr><th>区分</th><th>長さ</th><th>備考</th></tr><tr><td>素通り</td><td>1分未満</td><td></td></tr><tr><td>ゆっくり</td><td>1〜5分</td><td></td></tr><tr><td>滞在</td><td>5〜16分</td><td>「5分以上いた人」の意味。15分を超えて長くいた人も、識別子が変わるたびにこの区分に入る</td></tr><tr><td>機器</td><td>どこかの拠点で16分以上</td><td>人数に入れない</td></tr><tr><td>車</td><td>A・B・D棟で1回しか見えなかったもの</td><td>人数とは分ける。中身は車だけではない（下の注）</td></tr></table><p>センサーは20秒ごと（12秒聞いて8秒休む）に記録し、1回の12秒の中では同じ端末を1回しか記録しません。そのため、範囲内に約28秒以内しかいなかった端末は「1回だけ見えた」になり、車と見分けられません。「車」には自転車や歩いて通り過ぎた人も多く入っていて、人数は少なめに出ています。この判定はA・B・D棟だけで、C棟・ひとなる図書館・大手ビル西では1回だけ見えたものも「素通り」に入ります。拠点どうしで素通りの割合を比べるときは注意してください。</p>'],
-    ['「機器」を人数から外すのはなぜですか？', '<p>スマホは長くても15分で識別子を変えます（Bluetoothの仕様とAndroidの決まり。実際のデータでも確認しました）。16分以上同じ識別子で見えるものは、店の機器や識別子を変えない端末と考えて、人数から外しています。</p>'],
+    ['素通り・ゆっくり・滞在・機器・瞬間通過の違いは？', '<p>その日、その拠点で最初に見えてから最後に見えるまでの長さで分けています。</p><table class="list faqt"><tr><th>区分</th><th>長さ</th><th>備考</th></tr><tr><td>素通り</td><td>1分未満</td><td></td></tr><tr><td>ゆっくり</td><td>1〜5分</td><td></td></tr><tr><td>滞在</td><td>5〜16分</td><td>「5分以上いた人」の意味。15分を超えて長くいた人も、識別子が変わるたびにこの区分に入る</td></tr><tr><td>機器</td><td>どこかの拠点で16分以上</td><td>人数に入れない</td></tr><tr><td>瞬間通過</td><td>A・B・D棟で、その日その拠点で1回だけ</td><td>検知数とは分ける（下の注）</td></tr></table><p>A・B・D棟で、その日、その拠点で1回だけ検知された端末を「瞬間通過」としています。車のほか、自転車や徒歩で通り過ぎた人の端末も含まれます。車の台数や移動速度は測定していません。C棟・ひとなる図書館・大手ビル西では、1回だけの検知も「素通り」に含むため、拠点間で素通りの割合を単純に比較できません。</p><p>センサーは20秒ごと（12秒聞いて8秒休む）に記録し、1回の12秒の中では同じ端末を1回しか記録しません。範囲内にいた時間が短い端末は、歩いていても1回だけの検知になることがあります。そのため検知数（素通り＋ゆっくり＋滞在）は少なめに出ています。</p>'],
+    ['「機器」を人数から外すのはなぜですか？', '<p>多くのスマホは15分ほどまでに識別子を変えます（Bluetoothの仕様とAndroidの決まり）。16分以上を機器として外すのは、2026年11月の7日間・約8万件の現地データをもとに決めた運用上の基準で、すべてのスマホがそうだと言い切れるものではありません。16分以上同じ識別子で見えるものは、店の機器や識別子を変えない端末と考えて、人数から外しています。</p>'],
   ]],
   ['拠点・回遊', [
     ['大手ビル西が合計に入っていないのはなぜですか？', '<p>商店街の外にあり、比べるための参考として置いている拠点だからです。拠点ごとの数字には出しますが、全体の検知数、回遊、推定には入れていません。画面では「大手ビル西（参考）」と表示し、最初は選ばれていない状態にしています。</p>'],
-    ['回遊・通り抜け・寄り道回遊とは？', '<ul><li><b>回遊</b>：その日、2か所以上の拠点で見えた人です。</li><li><b>通り抜け</b>：回遊のうち、どの拠点にも1分以上いなかった人です。</li><li><b>寄り道回遊</b>：回遊のうち、どこかの拠点で1分以上いた人です。</li></ul><p>拠点から拠点へ歩いて数分の移動は追えますが、15分以上あいた移動は別の人として扱われることがあります。</p>'],
+    ['回遊・通り抜け・寄り道回遊とは？', '<ul><li><b>回遊</b>：その日、選んだエリアの2か所以上の拠点で、同じ識別子が検知された端末です（推定。実際の人数とは違います）。</li><li><b>通り抜け</b>：回遊のうち、どの拠点にも1分以上いなかった人です。</li><li><b>寄り道回遊</b>：回遊のうち、どこかの拠点で1分以上いた人です。</li></ul><p>拠点から拠点へ歩いて数分の移動は追えますが、15分以上あいた移動は別の人として扱われることがあります。</p>'],
     ['エリアを選ぶと数字が変わるのはなぜですか？', '<p>選んだエリアの拠点だけで、検知数と回遊を数え直すためです。たとえば商店街を選ぶと、A・B・C棟のどこかで見えた人だけを数えます。</p>'],
     ['D棟が商店街に入っていないのはなぜですか？', '<p>D棟のセンサーは、萱町通り（大きな通り）との角に面しています。商店街の中よりも、通りを行き交う人や車を多く拾うため、商店街の人出はA・B・C棟で見ています。朝市の日もA・B・C棟は普段の月曜の1.6〜1.9倍になりましたが、D棟はほとんど変わりませんでした。D棟は「その他」のエリアに入れていて、全体の検知数には含めています。画面では「D棟（萱町通り）」と表示しています。</p>'],
   ]],
   ['データの扱い', [
-    ['個人が特定されることはありませんか？', '<p>センサーが受け取るのは、端末が周りに向けて出している識別子だけです。名前や電話番号、どのアプリを使っているかは受け取れません。識別子もそのままの形では保存せず、別の文字列に置き換えて保存しています。さらに、識別子は15分以内に変わり、変わる前と後を結びつける追跡はしていません。このページには、端末を見分ける情報は含まれていません。</p>'],
+    ['個人が特定されることはありませんか？', '<p>センサーが受け取るのは、端末が周りに向けて出している識別子だけです。名前や電話番号、どのアプリを使っているかは受け取れません。識別子もそのままの形では保存せず、別の文字列に置き換えて保存しています。さらに、多くの端末では識別子が15分ほどまでに変わり、変わる前と後を結びつける追跡はしていません。このページには、端末を見分ける情報は含まれていません。</p>'],
     ['データはいつ更新されますか？', '<p>毎朝6時ごろに、前日までの分を集計します。8時から20時までは1時間ごとに、当日の分を足しています。当日の数字は途中経過です。</p><p>すぐに新しい数字を見たいときは、画面の上の「今すぐ更新」を押してください。1分ほどで今日の分を集計し直します。前の集計から15分たっていないときは、集計せずにそのときの数字を出します。</p>'],
     ['この数字を資料や外部の発表に使ってもいいですか？', '<p>このページは関係者向けで、リンクも公開していません。数字や画面を外部の資料に使うときは、事前に組合と中川さんの了承を取ってください。</p>'],
   ]],
@@ -1013,7 +1095,7 @@ function tabWaves(p) {
 // 棟から棟への移動を、東西に並べた拠点の上下の弧で
 function tabArcs(p) {
   head(p, '棟から棟へ', [...dtButtons(), lbl(' '), btn('1分未満を除く', S.skip1, () => { S.skip1 = !S.skip1; render(); })]);
-  p.appendChild(el('p', 'note', '期間中に、ある拠点から別の拠点への移動（同じ端末が60分以内に別の拠点で見えたもの。車・機器を除く）。拠点は<b>西（駅）→東（公園）</b>の実際の位置に並べ、<b>上の弧＝東向き、下の弧＝西向き</b>。線の太さが件数。数の表は「ノード間移動」タブ。'));
+  p.appendChild(el('p', 'note', '期間中に、ある拠点から別の拠点への移動（同じ端末が60分以内に別の拠点で見えたもの。瞬間通過・機器を除く）。拠点は<b>西（駅）→東（公園）</b>の実際の位置に並べ、<b>上の弧＝東向き、下の弧＝西向き</b>。線の太さが件数。数の表は「ノード間移動」タブ。'));
   const ks = westEast(selNodes()), M = {};
   for (const r of D.moves) {
     if (r[0] < S.from || r[0] > S.to || !inDt(r[0]) || !S.sel.has(r[1]) || !S.sel.has(r[2])) continue;

@@ -114,3 +114,14 @@ table.faqt{max-width:640px}
 .arcs{display:grid;grid-template-columns:220px 1fr;gap:32px;margin-top:6px}
 @media (max-width:760px){.arcs{grid-template-columns:1fr}}
 .sep{color:var(--rule);margin:0 6px}
+/* 測定品質（2026-12-21） */
+.qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:0;border-top:1px solid var(--rule);margin:6px 0 8px}
+.qc{padding:12px 16px 12px 0;border-bottom:1px solid var(--rule)}
+.qh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.qh b{font-size:14px}.qh b small{font-weight:400;color:var(--mute)}
+.qs{font-size:11px;padding:1px 6px;border:1px solid var(--mute);color:var(--mute);letter-spacing:.06em}
+.qs.fix{border-color:var(--water);color:var(--water);font-weight:700}
+.qw{margin:2px 0 6px;font-size:11px;color:var(--mute)}
+.qc dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:12px;line-height:1.5}
+.qc dt{color:var(--mute)}.qc dd{margin:0;overflow-wrap:anywhere}
+@media (max-width:760px){.qgrid{grid-template-columns:1fr}.qc{padding-right:0}}
